@@ -2,7 +2,13 @@
  * Progress rendering bridge — maps SDK ProgressCallback to listr2 tasks.
  */
 
-import { parseReplicationProgress, summarizeReplicationProgress } from '@reso-standards/reso-common';
+import {
+  type ReplicationProgressData,
+  type ResourceStat,
+  humanizeMs,
+  parseReplicationProgress,
+  summarizeReplicationProgress
+} from '@reso-standards/reso-common';
 import chalk from 'chalk';
 import {
   LISTR_LOGGER_STDERR_LEVELS,
@@ -261,6 +267,38 @@ const coreProgressRenderer = (view: ReturnType<typeof createCoreProgressView>): 
   }
 });
 
+/** How many resources the replication line names before it says how many more there are. */
+const ANOMALY_RESOURCES_SHOWN = 3;
+
+/**
+ * The resources behind a replication update's anomaly count, for the end of its one-line summary:
+ * `Property 5 (max 4.2s), Member 3 (max 2.1s)`. A bare count says how many responses were slow, not where.
+ *
+ * Only resources that report any, most first, ties by name so the same numbers always read the same. Past
+ * `ANOMALY_RESOURCES_SHOWN` the rest are counted, not named, so the line stays one line. Empty when no
+ * resource reports one, which leaves the plain count as it was. Display only: it reads the per-resource tally
+ * the replicator already sends with every update.
+ */
+export const anomalyBreakdown = (resources: ReadonlyArray<ResourceStat>): string => {
+  const ranked = [...resources.filter(r => (r.anomalyCount ?? 0) > 0)].sort(
+    (a, b) => (b.anomalyCount ?? 0) - (a.anomalyCount ?? 0) || a.name.localeCompare(b.name)
+  );
+  if (ranked.length === 0) return '';
+  const named = ranked
+    .slice(0, ANOMALY_RESOURCES_SHOWN)
+    .map(r => `${r.name} ${r.anomalyCount}${r.maxAnomalyMs != null ? ` (max ${humanizeMs(r.maxAnomalyMs)})` : ''}`);
+  const rest = ranked.length - named.length;
+  return rest > 0 ? `${named.join(', ')}, ${rest} more` : named.join(', ');
+};
+
+/** One replication update as the terminal shows it: the shared summary, then where its anomalies are. */
+export const replicationLine = (data: ReplicationProgressData): string => {
+  const summary = summarizeReplicationProgress(data);
+  if (!summary || data.anomalyCount <= 0) return summary;
+  const breakdown = anomalyBreakdown(data.resources);
+  return breakdown ? `${summary} \u00b7 ${breakdown}` : summary;
+};
+
 /** Data Dictionary replication's inner info.
  *
  *  A replication step reports live telemetry as a JSON object in its message. This used to be thrown
@@ -277,7 +315,7 @@ const replicationProgressRenderer = (): CliProgressRenderer => {
     render: (progress, renderMode) => {
       const data = parse(progress);
       if (!data) return undefined;
-      const summary = summarizeReplicationProgress(data);
+      const summary = replicationLine(data);
       // An update with nothing quantified yet leaves the display alone rather than blanking it.
       if (!summary) return undefined;
       return renderMode === 'verbose' ? `\u25cb ${summary}` : detailLine(summary);

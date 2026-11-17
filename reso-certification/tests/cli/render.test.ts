@@ -1,6 +1,78 @@
+import type { ReplicationProgressData, ResourceStat } from '@reso-standards/reso-common';
 import { describe, expect, it, vi } from 'vitest';
-import { collectFailures, collectOptionalUnsupported, humanizeDuration, printRunSummary, runHeaderSummary } from '../../src/cli/render.js';
+import {
+  anomalyBreakdown,
+  collectFailures,
+  collectOptionalUnsupported,
+  humanizeDuration,
+  printRunSummary,
+  replicationLine,
+  runHeaderSummary
+} from '../../src/cli/render.js';
 import type { PipelineResult } from '../../src/sdk/types.js';
+
+const stat = (name: string, anomalyCount: number, maxAnomalyMs?: number): ResourceStat => ({
+  name,
+  records: 100,
+  bytes: 1000,
+  meanMs: 400,
+  anomalyCount,
+  ...(maxAnomalyMs === undefined ? {} : { maxAnomalyMs })
+});
+
+const progress = (resources: ReadonlyArray<ResourceStat>): ReplicationProgressData => ({
+  _type: 'replication-progress',
+  currentStrategy: 'NextLink',
+  resources,
+  totalRecords: 7714,
+  totalBytes: null,
+  throughput: 47,
+  meanResponseMs: 52,
+  anomalyCount: resources.reduce((n, r) => n + (r.anomalyCount ?? 0), 0)
+});
+
+describe('anomalyBreakdown (#384)', () => {
+  it("names the resources behind the count, most first, with each one's slowest response", () => {
+    expect(anomalyBreakdown([stat('Member', 3, 2100), stat('Office', 0), stat('Property', 5, 4200)])).toBe(
+      'Property 5 (max 4.2s), Member 3 (max 2.1s)'
+    );
+  });
+
+  it('breaks ties by name, so the same numbers always read the same', () => {
+    expect(anomalyBreakdown([stat('Office', 2, 900), stat('Media', 2, 800)])).toBe('Media 2 (max 800ms), Office 2 (max 900ms)');
+  });
+
+  it('names three and counts the rest, so the line stays one line', () => {
+    const resources = [stat('A', 5, 1000), stat('B', 4, 1000), stat('C', 3, 1000), stat('D', 2, 1000), stat('E', 1, 1000)];
+    expect(anomalyBreakdown(resources)).toBe('A 5 (max 1.0s), B 4 (max 1.0s), C 3 (max 1.0s), 2 more');
+  });
+
+  it('leaves out the maximum when the tally has none', () => {
+    expect(anomalyBreakdown([stat('Property', 2)])).toBe('Property 2');
+  });
+
+  it('is empty when no resource reports an anomaly', () => {
+    expect(anomalyBreakdown([stat('Property', 0), stat('Member', 0)])).toBe('');
+    expect(anomalyBreakdown([])).toBe('');
+  });
+});
+
+describe('replicationLine (#384)', () => {
+  it('ends the shared summary with where the anomalies are', () => {
+    expect(replicationLine(progress([stat('Property', 5, 4200), stat('Member', 3, 2100)]))).toBe(
+      'NextLink: 7,714 records, 47 rec/s, mean 52ms, 8 anomalies · Property 5 (max 4.2s), Member 3 (max 2.1s)'
+    );
+  });
+
+  it('is the shared summary unchanged when nothing is anomalous', () => {
+    expect(replicationLine(progress([stat('Property', 0)]))).toBe('NextLink: 7,714 records, 47 rec/s, mean 52ms');
+  });
+
+  it('keeps the plain count when the update carries a total but no per-resource tally', () => {
+    const data = { ...progress([stat('Property', 0)]), anomalyCount: 4 };
+    expect(replicationLine(data)).toBe('NextLink: 7,714 records, 47 rec/s, mean 52ms, 4 anomalies');
+  });
+});
 
 describe('humanizeDuration', () => {
   it('formats ms / seconds / minutes (matching the run-total format)', () => {
