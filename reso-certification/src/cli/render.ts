@@ -2,7 +2,7 @@
  * Progress rendering bridge — maps SDK ProgressCallback to listr2 tasks.
  */
 
-import { parseReplicationProgress, summarizeReplicationProgress } from '@reso-standards/reso-common';
+import { humanizeBytes, parseReplicationProgress, summarizeReplicationProgress } from '@reso-standards/reso-common';
 import chalk from 'chalk';
 import {
   LISTR_LOGGER_STDERR_LEVELS,
@@ -17,7 +17,20 @@ import {
 import { runComplianceTests } from '../sdk/index.js';
 import { RUN_ADD_EDIT_SCENARIOS, RUN_CORE_SCENARIOS, RUN_ENTITY_EVENT_SCENARIOS } from '../sdk/step-names.js';
 import type { ComplianceConfig, CoreProgressDetail, CoreResourcePhase, PipelineResult, StepProgress, StepStatus } from '../sdk/types.js';
+import type { RunFolderSummary } from '../variations/submit.js';
 import { maskSecrets } from './secrets.js';
+
+/**
+ * What of the run's folder went with a push, or would on a dry run: one line, and one more naming anything in the
+ * folder that no run writes, which was left out.
+ */
+export const runFolderLines = (folder: RunFolderSummary, verb: string): ReadonlyArray<string> => {
+  const masked = folder.masked > 0 ? `, ${folder.masked} credential value(s) masked in the copy` : '';
+  return [
+    `  ${verb} the run's folder: ${folder.files} file(s), ${humanizeBytes(folder.bytes)} packed${masked}.`,
+    ...(folder.leftOut.length > 0 ? [`  Left out, not written by a run: ${folder.leftOut.join(', ')}`] : [])
+  ];
+};
 
 /** Rendering mode derived from CLI flags. */
 export type RenderMode = 'default' | 'verbose' | 'silent';

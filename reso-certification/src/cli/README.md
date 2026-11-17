@@ -446,15 +446,30 @@ mapping, and the element level.
 reso-cert submit-variations-report --report out/.../variations-report.json
 reso-cert submit-variations-report --report <path> --dry-run     # contacts nothing
 reso-cert submit-variations-report --report <path> --overwrite   # proceed over an existing pending review
+reso-cert submit-variations-report --report <path> --run-folder <dir>   # the run's folder, when the report is elsewhere
 ```
 
-`-r, --report <path>` (required) · `--overwrite` · `--dry-run` · `--json`.
+`-r, --report <path>` (required) · `--run-folder <dir>` · `--overwrite` · `--dry-run` · `--json`.
 
 A fresh submission is a full replace of that report's review rows, declared explicitly rather
 than inferred, so an omission is read as a delta and never as a destructive operation.
 `--overwrite` proceeds over an existing **pending review**; it never proceeds over a **lock**,
 which means somebody is reviewing right now. A dry run contacts nothing and so needs no
 credentials.
+
+Every submission carries its **run's folder**, so the review always keeps the run it came from,
+the metadata report above all. The folder is the one the report is in, unless `--run-folder` names
+another. It is compressed and uploaded before the report is sent, and the report is not sent unless
+the upload succeeded.
+
+- Only the files a run writes go: the reports, the metadata files, the request trace and the
+  variations reports. Anything else in the folder, such as an `rcf` run's input data or a config,
+  is left out and named in the output.
+- A credential in a request's address, such as an `access_token` query parameter, is masked in the
+  uploaded copy. The files on your disk are not changed.
+- A folder with no `metadata-report.json` is not a run's folder, and the submission is refused
+  before anything is read or sent. Submit the report from the folder its run wrote.
+- A dry run packs the folder locally and says what would go, without sending it.
 
 ### `submit-variation-decisions`
 Apply a sheet of actions and comments to a variations report, then submit it. This is the review
@@ -477,6 +492,9 @@ is refused, because nothing would be submitted.
 
 One push carries the whole sheet. If any row is unusable the report is returned unchanged rather
 than half-applied, so you never have to work out which rows landed.
+
+The push carries the run's folder as `submit-variations-report` does: the folder `--report` is in,
+unless `--run-folder` names another.
 
 ### `apply-variation-decisions`
 For RESO staff. Apply a sheet of actions and comments to a variations report that is **already

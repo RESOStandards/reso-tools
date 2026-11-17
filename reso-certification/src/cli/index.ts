@@ -20,7 +20,7 @@ import { ENV_BOOTSTRAP } from './env-bootstrap.js';
 import { appendFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import type { MetadataReport } from '@reso-standards/reso-metadata-utils';
 import { Command } from 'commander';
 import { startMockServer, stopMockServer } from '../add-edit/mock/server.js';
@@ -106,7 +106,7 @@ import {
   resolveRcfExitCode,
   submittableVariationsReport
 } from './rcf-command.js';
-import { resolveRenderMode, resultsOf, runConfigEntries, runWithProgress, stoppedOf } from './render.js';
+import { resolveRenderMode, resultsOf, runConfigEntries, runFolderLines, runWithProgress, stoppedOf } from './render.js';
 import { REPLICATION_STRATEGY_VALUES, runReplicate } from './replicate-command.js';
 import { readLedger, runRestore } from './restore-command.js';
 import { findStoredRuns, runRunRestore } from './restore-runs.js';
@@ -1942,10 +1942,11 @@ program
   .command('submit-variations-report')
   .description('Submit a variations report from a DD or rcf run to the Variations Service to start or refresh a review')
   .requiredOption('-r, --report <path>', 'Path to the variations-report.json a DD or rcf run produced')
+  .option('--run-folder <dir>', "The folder the run wrote, which goes with the report (default: the report's folder)")
   .option('--overwrite', 'Proceed over an existing pending review (never over a lock)')
   .option('--dry-run', 'Report what would be submitted and send nothing')
   .option('--json', 'Print the result as JSON')
-  .action(async (opts: { report: string; overwrite?: boolean; dryRun?: boolean; json?: boolean }) => {
+  .action(async (opts: { report: string; runFolder?: string; overwrite?: boolean; dryRun?: boolean; json?: boolean }) => {
     try {
       // The Variations Service takes an OAuth2 client-credentials token minted from the tools .env
       // (TOKEN_URI / CLIENT_ID / CLIENT_SECRET), exactly as update-variations and the review commands
@@ -1958,6 +1959,7 @@ program
 
       const result = await submitVariationsReportViaService({
         reportPath: opts.report,
+        ...(opts.runFolder ? { runFolder: opts.runFolder } : {}),
         fromCli: true,
         ...(bearerToken ? { bearerToken } : {}),
         ...(opts.overwrite ? { overwrite: true } : {}),
@@ -1974,12 +1976,14 @@ program
       if (result.dryRun) {
         console.log('Dry run: nothing was sent.');
         console.log(`  Would submit ${result.changeCount} change(s) for ${where}.`);
+        for (const line of runFolderLines(result.runFolder, 'Would send')) console.log(line);
         console.log('  Everything currently on record for this report is replaced, not merged.');
         console.log('  Rerun without --dry-run to submit.');
         return;
       }
 
       console.log(`Submitted ${result.changeCount} change(s) for ${where}.`);
+      for (const line of runFolderLines(result.runFolder, 'Stored')) console.log(line);
       if (result.variationsReportId) {
         // The handle. A stateless run has nothing else to quote in a support request.
         console.log(`  Report id: ${result.variationsReportId}`);
@@ -2031,9 +2035,10 @@ program
   .description('Mark a variations report from a sheet of actions and comments, and submit it for review')
   .requiredOption('-r, --report <path>', 'Path to the variations-report.json a DD or rcf run produced')
   .requiredOption('-d, --decisions <path>', 'Path to the sheet (Resource Name, Field Name, Lookup Value, Action, Comment)')
+  .option('--run-folder <dir>', "The folder the run wrote, which goes with the report (default: the report's folder)")
   .option('--dry-run', 'Show what would be marked and send nothing')
   .option('--json', 'Print the marked report instead of submitting it')
-  .action(async (opts: { report: string; decisions: string; dryRun?: boolean; json?: boolean }) => {
+  .action(async (opts: { report: string; decisions: string; runFolder?: string; dryRun?: boolean; json?: boolean }) => {
     try {
       const report = JSON.parse(await readFile(resolve(opts.report), 'utf-8')) as Record<string, unknown>;
       const { items, recognizedColumns, skippedColumns, undecidedRows } = parseDecisionsCsv(
@@ -2086,11 +2091,14 @@ program
       const bearerToken = await mintOAuth2ClientCredentialsToken();
       const result = await submitVariationsReportViaService({
         report: plan.report as Record<string, unknown>,
+        // The marked report is built here, so the folder is named: the run's, where its report is.
+        runFolder: opts.runFolder ?? dirname(resolve(opts.report)),
         fromCli: true,
         ...(bearerToken ? { bearerToken } : {})
       });
 
       console.log(`Submitted for ${result.providerUoi} / ${result.providerUsi} → ${result.recipientUoi}, DD ${result.version}.`);
+      for (const line of runFolderLines(result.runFolder, 'Stored')) console.log(line);
       if (result.variationsReportId) {
         console.log(`  Report id: ${result.variationsReportId}`);
       }

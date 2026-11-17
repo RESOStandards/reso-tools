@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { collectFailures, collectOptionalUnsupported, humanizeDuration, printRunSummary, runHeaderSummary } from '../../src/cli/render.js';
+import {
+  collectFailures,
+  collectOptionalUnsupported,
+  humanizeDuration,
+  printRunSummary,
+  runFolderLines,
+  runHeaderSummary
+} from '../../src/cli/render.js';
 import type { PipelineResult } from '../../src/sdk/types.js';
 
 describe('humanizeDuration', () => {
@@ -192,5 +199,20 @@ describe('printRunSummary — certification', () => {
 
   it('says nothing when the run is eligible', () => {
     expect(captured(resultWith({ valid: true }))).not.toContain('Not eligible');
+  });
+});
+
+describe('runFolderLines', () => {
+  const folder = { files: 9, bytes: 4_404_019, sha256: 'a'.repeat(64), masked: 0, leftOut: [] };
+
+  it("says what of the run's folder went, in one line", () => {
+    expect(runFolderLines(folder, 'Stored')).toEqual(["  Stored the run's folder: 9 file(s), 4.2 MB packed."]);
+  });
+
+  it('counts masked credentials and names what was left out', () => {
+    expect(runFolderLines({ ...folder, masked: 2, leftOut: ['config.json', 'listings.json'] }, 'Would send')).toEqual([
+      "  Would send the run's folder: 9 file(s), 4.2 MB packed, 2 credential value(s) masked in the copy.",
+      '  Left out, not written by a run: config.json, listings.json'
+    ]);
   });
 });
