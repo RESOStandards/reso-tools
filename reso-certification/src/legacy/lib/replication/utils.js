@@ -1227,7 +1227,18 @@ const calculateSum = (numbers = []) => {
 };
 
 /**
- * Calculates the standard deviation for an array of numbers
+ * Calculates the (population) standard deviation for an array of numbers, so that the result does not depend on the
+ * order the numbers are in.
+ *
+ * Response sizes are whole numbers of bytes and response times whole milliseconds, so the sums are kept exact:
+ * the sum of x and the sum of x squared as integers, with the variance (n * sum(x^2) - sum(x)^2) / n^2 rounded once,
+ * at the end. Integer addition gives the same total in every order. The former sum of floating-point squares of
+ * (x - mean), taken in arrival order, moved in its last digits with the order of the responses, so two runs over the
+ * same pages could publish different figures.
+ *
+ * A list with a number that is not a safe integer cannot be summed exactly this way: it is summed in ascending
+ * order instead, which is also the same in every arrival order.
+ *
  * @param {Array} numbers array of numbers
  * @returns the standard deviation
  */
@@ -1236,10 +1247,27 @@ const calculateStdDev = (numbers = []) => {
     return 0;
   }
 
-  const n = numbers.length,
-    mean = calculateMean(numbers);
+  const n = numbers.length;
 
-  return Math.sqrt(numbers.map(x => Math.pow(x - mean, 2)).reduce((a, b) => a + b) / n);
+  if (numbers.every(Number.isSafeInteger)) {
+    // BigInt: a sum of squared byte counts passes 2^53 on a run of ordinary size.
+    const { sum, sumOfSquares } = numbers.reduce(
+      (acc, x) => ({ sum: acc.sum + BigInt(x), sumOfSquares: acc.sumOfSquares + BigInt(x) * BigInt(x) }),
+      { sum: 0n, sumOfSquares: 0n }
+    );
+    const count = BigInt(n);
+    return Math.sqrt(Number(count * sumOfSquares - sum * sum) / Number(count * count));
+  }
+
+  const ascending = Array.from(numbers).sort((a, b) => a - b),
+    mean = ascending.reduce((a, b) => a + b, 0) / n;
+
+  return Math.sqrt(
+    ascending
+      .map(x => Math.pow(x - mean, 2))
+      .sort((a, b) => a - b)
+      .reduce((a, b) => a + b, 0) / n
+  );
 };
 
 /**
