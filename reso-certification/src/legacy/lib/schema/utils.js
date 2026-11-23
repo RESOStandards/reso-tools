@@ -399,6 +399,11 @@ const normalizeAtField = (field = '') => {
 const getValidDataDictionaryVersions = () => Object.values(DATA_DICTIONARY_VERSIONS ?? {});
 const isValidDataDictionaryVersion = (version = '') => getValidDataDictionaryVersions()?.includes(version);
 
+/**
+ * The record keys of a finding are collected as the keys of a map and reported as a list: the entry's own (the
+ * requested resource's records) and each field's (the records an expansion brought in). A field with no keys keeps
+ * the shape it had.
+ */
 const changeKeyMapToList = errorCache => {
   return Object.fromEntries(
     Object.entries(errorCache ?? {}).map(([cacheKey, value]) => [
@@ -410,6 +415,16 @@ const changeKeyMapToList = errorCache => {
             resourceKey,
             {
               ...resource,
+              ...(resource.fields
+                ? {
+                  fields: Object.fromEntries(
+                    Object.entries(resource.fields).map(([fieldName, field]) => [
+                      fieldName,
+                      field?.keys ? { ...field, keys: Object.keys(field.keys) } : field
+                    ])
+                  )
+                }
+                : {}),
               keys: Object.keys(resource.keys ?? {})
             }
           ]) ?? []
@@ -511,13 +526,26 @@ const updateCacheAndStats = ({
   } else {
     cache[message].resources[resourceName].count++;
   }
+  // Whose record the finding is on. A finding inside an expanded record is filed under the requested resource, on
+  // the field that expands it, and carries the expanded resource in `sourceModel`.
+  //
+  // THE KEY FIELD RULE: a record's key is listed under the key field of the resource the record belongs to.
+  //   - A record of the requested resource: the entry's own `keyField` and `keys` (Property: ListingKey).
+  //   - An expanded record: `keyField` and `keys` on the entry's field for that expansion (Media: MediaKey). See
+  //     the end of this function.
+  // The entry used to hold one `keyField` for both, taken from whichever finding arrived first, so the same run
+  // labeled its keys `ListingKey` or `MediaKey` by the order of its pages, and one kind of key always sat under
+  // the other's name.
+  const isExpandedRecord = !!sourceModel;
   const resource = cache[message].resources[resourceName];
-  if (!resource?.keyField && keyField) {
-    resource.keyField = keyField;
-    resource.keys = {};
-  }
-  if (keyFieldValue) {
-    resource.keys[keyFieldValue] = true;
+  if (!isExpandedRecord) {
+    if (!resource?.keyField && keyField) {
+      resource.keyField = keyField;
+      resource.keys = {};
+    }
+    if (keyFieldValue && resource.keys) {
+      resource.keys[keyFieldValue] = true;
+    }
   }
 
   if (!cache[message].resources[resourceName].fields[failedItemName]) {
@@ -575,6 +603,19 @@ const updateCacheAndStats = ({
       } else {
         node.valuesOmitted = (node.valuesOmitted ?? 0) + 1;
       }
+    }
+  }
+
+  // The key field rule, for an expanded record: its key goes on the field that expands it, under its own key field.
+  // After the branches above, which may replace the field's node.
+  if (isExpandedRecord && keyField) {
+    const node = cache[message].resources[resourceName].fields[failedItemName];
+    if (!node.keyField) {
+      node.keyField = keyField;
+      node.keys = {};
+    }
+    if (keyFieldValue) {
+      node.keys[keyFieldValue] = true;
     }
   }
 

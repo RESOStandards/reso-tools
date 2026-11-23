@@ -730,8 +730,14 @@ describe('Schema validation tests', async () => {
     expect(report.totalErrors).toBe(5);
     expect(!!report.errors?.[expectedErrorMessage]).toBeTruthy();
 
-    expect(report.errors?.[expectedErrorMessage]?.resources?.[resourceName]?.keys).toEqual(
-      expectedPropertyKeys.concat(expectedMediaKeys).concat(expectedRoomKeys)
-    );
+    // Each key is listed under the key field of the resource its record belongs to. The three kinds were once one
+    // list under one label (the first finding's), so the Media and Room keys read as ListingKey values.
+    const entry = report.errors?.[expectedErrorMessage]?.resources?.[resourceName];
+    expect(entry?.keyField).toBe('ListingKey');
+    expect(entry?.keys).toEqual(expectedPropertyKeys);
+    expect(entry?.fields?.Media?.keyField).toBe('MediaKey');
+    expect(entry?.fields?.Media?.keys).toEqual(expectedMediaKeys);
+    expect(entry?.fields?.Rooms?.keyField).toBe('RoomKey');
+    expect(entry?.fields?.Rooms?.keys).toEqual(expectedRoomKeys);
   });
 });
