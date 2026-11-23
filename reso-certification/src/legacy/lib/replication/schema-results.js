@@ -26,6 +26,8 @@
  * exact count of distinct violations, and delete this module's counting.
  */
 
+const { firstValuesByRule } = require('../schema/utils');
+
 const sum = numbers => numbers.reduce((total, n) => total + n, 0);
 const countOf = node => (typeof node?.count === 'number' ? node.count : 0);
 const unionKeys = (a = {}, b = {}) => [...new Set([...Object.keys(a), ...Object.keys(b)])];
@@ -41,14 +43,17 @@ const fieldTotal = field => countOf(field) + sumCounted(field?.lookups);
 
 /**
  * One field under a message and resource. A field counts either its lookup values or itself; a type error also
- * records which values failed, up to a cap per strategy.
+ * records which values failed, up to a cap, for the run as for each strategy.
  */
 const mergeField = (a, b) => {
   if (!a || !b) return structuredClone(a ?? b);
 
   const merged = { ...a, ...b };
   if (a.lookups || b.lookups) merged.lookups = mergeCounted(a.lookups, b.lookups);
-  if (a.values || b.values) merged.values = mergeCounted(a.values, b.values);
+  // The strategies may have met different records, and each lists the 25 values that sort first of what it met. The
+  // run lists the 25 that sort first of all of them (the sample rule, see schema/utils), not every value of every
+  // list: the same list whichever strategy is merged first, and never longer than one strategy's.
+  if (a.values || b.values) merged.values = firstValuesByRule(mergeCounted(a.values, b.values));
   // The keys of the expanded records this field brought in: united, as the resource's own keys are below.
   if (a.keys || b.keys) merged.keys = { ...a.keys, ...b.keys };
 
