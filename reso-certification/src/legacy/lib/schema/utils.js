@@ -400,39 +400,93 @@ const getValidDataDictionaryVersions = () => Object.values(DATA_DICTIONARY_VERSI
 const isValidDataDictionaryVersion = (version = '') => getValidDataDictionaryVersions()?.includes(version);
 
 /**
- * The record keys of a finding are collected as the keys of a map and reported as a list: the entry's own (the
- * requested resource's records) and each field's (the records an expansion brought in). A field with no keys keeps
- * the shape it had.
+ * THE REPORT ORDER RULE of the schema findings report (the errors file and the warnings file): every name in it
+ * (message, resource, field, lookup value, recorded value) and every list of record keys is sorted, comparing by
+ * UTF-16 code unit (JavaScript's `<` on strings, which no locale changes). So the file does not depend on the order
+ * the pages arrived in, or on which strategy's findings were merged first.
+ *
+ * They used to be in the order they were first met. This writer has no metadata to take an order from, and most of
+ * what it names is exactly what the metadata does not list.
+ *
+ * One thing the rule cannot move: JavaScript lists an object's whole-number keys ("8", "10") first, in numeric
+ * order, wherever they were inserted. A recorded value or lookup value that is a whole number therefore comes before
+ * the others. That order is fixed by the names alone as well, so it is the same in every run.
+ *
+ * The properties of an entry are written in one order too (the lists below, then any other by name): a merged entry
+ * and an unmerged one used to differ in it.
  */
-const changeKeyMapToList = errorCache => {
-  return Object.fromEntries(
-    Object.entries(errorCache ?? {}).map(([cacheKey, value]) => [
-      cacheKey,
+const compareByCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+const RESOURCE_PROPERTY_ORDER = ['fields', 'count', 'keyField', 'keys'];
+const FIELD_PROPERTY_ORDER = ['count', 'lookups', 'sourceModel', 'sourceModelField', 'values', 'valuesOmitted', 'keyField', 'keys'];
+
+/** An object's entries by name, each value passed through `valueOf`. */
+const sortedByName = (object = {}, valueOf = value => value) =>
+  Object.fromEntries(
+    Object.keys(object ?? {})
+      .sort(compareByCodeUnit)
+      .map(name => [name, valueOf(object[name])])
+  );
+
+/** A node's properties in the given order, then any other by name. A property the node does not have is not added. */
+const inPropertyOrder = (node = {}, order = []) =>
+  Object.fromEntries(
+    [...order.filter(name => name in node), ...Object.keys(node).filter(name => !order.includes(name)).sort(compareByCodeUnit)].map(name => [
+      name,
+      node[name]
+    ])
+  );
+
+/** A set of record keys, collected as the keys of a map, as a sorted list. */
+const keyListOf = keys => Object.keys(keys ?? {}).sort(compareByCodeUnit);
+
+const fieldInReportOrder = field =>
+  field && typeof field === 'object'
+    ? inPropertyOrder(
+      {
+        ...field,
+        ...(field.lookups ? { lookups: sortedByName(field.lookups) } : {}),
+        ...(field.values ? { values: sortedByName(field.values) } : {}),
+        // the keys of the expanded records this field brought in
+        ...(field.keys ? { keys: keyListOf(field.keys) } : {})
+      },
+      FIELD_PROPERTY_ORDER
+    )
+    : field;
+
+/**
+ * A findings cache (`{ [message]: { resources: { [resourceName]: entry } } }`) in the report order.
+ * @param {Object} cache the error or warnings cache
+ * @param {Object} options
+ * @param {boolean} options.withKeyList whether every entry gets a `keys` list (the errors section always had one,
+ *   empty when no key was recorded; the warnings section never did)
+ */
+const cacheInReportOrder = (cache, { withKeyList }) =>
+  sortedByName(cache ?? {}, value =>
+    inPropertyOrder(
       {
         ...value,
-        resources: Object.fromEntries(
-          Object.entries(value.resources ?? {}).map(([resourceKey, resource]) => [
-            resourceKey,
+        resources: sortedByName(value?.resources ?? {}, resource =>
+          inPropertyOrder(
             {
               ...resource,
-              ...(resource.fields
-                ? {
-                  fields: Object.fromEntries(
-                    Object.entries(resource.fields).map(([fieldName, field]) => [
-                      fieldName,
-                      field?.keys ? { ...field, keys: Object.keys(field.keys) } : field
-                    ])
-                  )
-                }
-                : {}),
-              keys: Object.keys(resource.keys ?? {})
-            }
-          ]) ?? []
+              ...(resource?.fields ? { fields: sortedByName(resource.fields, fieldInReportOrder) } : {}),
+              ...(withKeyList || resource?.keys ? { keys: keyListOf(resource?.keys) } : {})
+            },
+            RESOURCE_PROPERTY_ORDER
+          )
         )
-      }
-    ]) ?? []
+      },
+      ['resources']
+    )
   );
-};
+
+/**
+ * The record keys of a finding are collected as the keys of a map and reported as a list: the entry's own (the
+ * requested resource's records) and each field's (the records an expansion brought in). A field with no keys keeps
+ * the shape it had. Everything comes out in the report order.
+ */
+const changeKeyMapToList = errorCache => cacheInReportOrder(errorCache, { withKeyList: true });
 
 /**
  * Combines results from one or more validations into one object.
@@ -505,7 +559,7 @@ const combineErrors = ({ errorCache, warningsCache, stats, version }) => {
     totalErrors: stats.totalErrors,
     totalWarnings: stats.totalWarnings,
     errors: changeKeyMapToList(errorCache),
-    warnings: warningsCache
+    warnings: cacheInReportOrder(warningsCache, { withKeyList: false })
   };
 };
 
