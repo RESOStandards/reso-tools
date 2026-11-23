@@ -608,6 +608,58 @@ const isObjectOrArrayOrPrimitive = value => {
   };
 };
 
+/**
+ * THE ROW ORDER RULE of the availability report: the rows are in the order of the metadata, never in the order the
+ * records arrived in.
+ *
+ *   - Resources: the order the metadata report lists them in.
+ *   - A resource's expansions: the order the resource's navigation properties are declared in (an expanded resource
+ *     reached by several navigations takes the place of the first).
+ *   - A resource's or expansion's fields: the order the metadata lists that resource's fields in.
+ *   - A field's lookup values: the order the metadata lists the field's values in, standard names before legacy
+ *     OData values.
+ *   - Anything the metadata does not list (a field or value the server sent but did not advertise): after the
+ *     listed ones, by name, compared by UTF-16 code unit (JavaScript's `<` on strings, which no locale changes).
+ *   - Lists of keys (postal codes): by code unit.
+ *
+ * The rows used to follow first encounter, so the same records gave a differently ordered report whenever the pages,
+ * or the records within them, came in another order. With one request per resource in metadata order and a server
+ * that writes its fields in metadata order, first encounter was already this order: such a report does not move.
+ */
+const compareByCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Sorts items by the row order rule.
+ * @param {Array} items the rows to order
+ * @param {Function} nameOf gives a row's name
+ * @param {Array<String>} metadataNames the names the metadata lists, in its order
+ * @returns a new array, ordered
+ */
+const inMetadataOrder = (items, nameOf, metadataNames = []) => {
+  const positions = metadataNames.reduce((acc, name, position) => (acc.has(name) ? acc : acc.set(name, position)), new Map());
+  const positionOf = item => positions.get(nameOf(item)) ?? Number.POSITIVE_INFINITY;
+
+  return Array.from(items).sort((a, b) => {
+    const [positionA, positionB] = [positionOf(a), positionOf(b)];
+    return positionA !== positionB ? (positionA < positionB ? -1 : 1) : compareByCodeUnit(String(nameOf(a)), String(nameOf(b)));
+  });
+};
+
+/**
+ * A model's field rows and each field's lookup value rows, by the row order rule.
+ * @returns the field rows (without their lookup maps) and, per field, its ordered lookup value rows
+ */
+const orderedFieldRows = ({ fieldAvailabilityMap = {}, modelMetadata = {} }) =>
+  inMetadataOrder(Object.values(fieldAvailabilityMap), ({ fieldName } = {}) => fieldName, Object.keys(modelMetadata)).map(
+    ({ lookupMap = {}, ...fieldData } = {}) => ({
+      fieldData,
+      lookupValueRows: inMetadataOrder(Object.values(lookupMap ?? {}), ({ lookupValue } = {}) => lookupValue, [
+        ...Object.keys(modelMetadata?.[fieldData?.fieldName]?.lookupValues ?? {}),
+        ...Object.keys(modelMetadata?.[fieldData?.fieldName]?.legacyODataValues ?? {})
+      ])
+    })
+  );
+
 /*
 
    "averageResponseBytes": 1731342,
@@ -645,10 +697,18 @@ const isObjectOrArrayOrPrimitive = value => {
  *
  *
  * @param {Map} resourceAvailabilityMap map containing availability data
+ * @param {Object} metadataMap the run's metadata map (the state's), which gives the rows their order; without it
+ *   every row is ordered by name
  * @returns consolidated availability data set in canonical resources, fields, lookups format
  */
-const consolidateResults = ({ resourceAvailabilityMap = {}, responses = [], topLevelResourceCounts = {} }) => {
-  const consolidatedResourceAvailabilityMap = Object.values(resourceAvailabilityMap ?? {}).reduce(
+const consolidateResults = ({ resourceAvailabilityMap = {}, responses = [], topLevelResourceCounts = {}, metadataMap = {} }) => {
+  // Every list below is put in the order of the metadata (the row order rule above), so the report does not depend
+  // on the order the records arrived in.
+  const consolidatedResourceAvailabilityMap = inMetadataOrder(
+    Object.values(resourceAvailabilityMap ?? {}),
+    ({ resourceName } = {}) => resourceName,
+    Object.keys(metadataMap ?? {})
+  ).reduce(
     (acc, { resourceName, fieldAvailabilityMap = {}, expandedResourceMap = {}, postalCodes, ...remainingResourceData }) => {
       const resourceData = { resourceName, ...remainingResourceData };
 
@@ -656,27 +716,31 @@ const consolidateResults = ({ resourceAvailabilityMap = {}, responses = [], topL
       resourceData.recordCount = topLevelResourceCounts?.[resourceName]?.count ?? 0;
 
       if (postalCodes?.size) {
-        resourceData.postalCodes = [...postalCodes];
+        resourceData.postalCodes = [...postalCodes].sort(compareByCodeUnit);
       }
 
       // handle fields
-      Object.values(fieldAvailabilityMap).forEach(({ lookupMap = {}, ...remainingFieldData } = {}) => {
-        acc.fields.push(remainingFieldData);
+      orderedFieldRows({ fieldAvailabilityMap, modelMetadata: metadataMap?.[resourceName] }).forEach(({ fieldData, lookupValueRows }) => {
+        acc.fields.push(fieldData);
 
-        if (lookupMap && Object.values(lookupMap)?.length) {
-          const { resourceName: fieldResourceName, fieldName } = remainingFieldData;
-          Object.values(lookupMap).forEach(lookupValueData => {
-            acc.lookupValues.push({
-              resourceName: fieldResourceName,
-              fieldName,
-              ...lookupValueData
-            });
+        const { resourceName: fieldResourceName, fieldName } = fieldData;
+        lookupValueRows.forEach(lookupValueData => {
+          acc.lookupValues.push({
+            resourceName: fieldResourceName,
+            fieldName,
+            ...lookupValueData
           });
-        }
+        });
       });
 
-      // handle expansions
-      Object.values(expandedResourceMap).forEach(
+      // handle expansions: in the order the resource's navigation properties are declared
+      inMetadataOrder(
+        Object.values(expandedResourceMap),
+        ({ resourceName: expandedResourceName } = {}) => expandedResourceName,
+        Object.values(metadataMap?.[resourceName] ?? {})
+          .filter(field => field?.isExpansion)
+          .map(field => field?.typeName)
+      ).forEach(
         ({
           resourceName: expandedResourceName,
           parentResourceName,
@@ -694,17 +758,17 @@ const consolidateResults = ({ resourceAvailabilityMap = {}, responses = [], topL
           };
 
           if (expandedPostalCodes?.size) {
-            expandedData.postalCodes = [...expandedPostalCodes];
+            expandedData.postalCodes = [...expandedPostalCodes].sort(compareByCodeUnit);
           }
 
           resourceData.expansions.push(expandedData);
 
-          Object.values(expandedFieldAvailabilityMap).forEach(({ lookupMap = {}, ...remainingFieldData } = {}) => {
-            acc.fields.push({ ...remainingFieldData, parentResourceName });
+          orderedFieldRows({ fieldAvailabilityMap: expandedFieldAvailabilityMap, modelMetadata: metadataMap?.[expandedResourceName] }).forEach(
+            ({ fieldData, lookupValueRows }) => {
+              acc.fields.push({ ...fieldData, parentResourceName });
 
-            if (lookupMap && Object.values(lookupMap)?.length) {
-              const { resourceName, fieldName } = remainingFieldData;
-              Object.values(lookupMap).forEach(lookupValueData => {
+              const { resourceName, fieldName } = fieldData;
+              lookupValueRows.forEach(lookupValueData => {
                 acc.lookupValues.push({
                   resourceName,
                   parentResourceName,
@@ -713,7 +777,7 @@ const consolidateResults = ({ resourceAvailabilityMap = {}, responses = [], topL
                 });
               });
             }
-          });
+          );
         }
       );
 
@@ -960,17 +1024,33 @@ const recordDeduplicationReportOf = replicationStateService => {
 /**
  * Where the run's timestamp walks had to step past a cut-off page, for the availability report: each gap with its
  * resource, strategy and the request of the page that was cut off (one resource is walked once per request shape, so
- * the request tells its walks apart), in the order the walks met them. Always present, so an empty list says the
- * sample has no such gap rather than leaving a reader to guess from a missing field.
+ * the request tells its walks apart). Always present, so an empty list says the sample has no such gap rather than
+ * leaving a reader to guess from a missing field.
+ *
+ * The gaps are in the order of the row order rule (see inMetadataOrder): by resource in the order of the metadata,
+ * then by strategy, request and the timestamp the walk was stuck at, compared by code unit. They used to be in the
+ * order the walks met them, which is the order of the responses and changes when the walks take turns.
  *
  * @param {Object} replicationStateService the run's replication state
  * @returns the field to spread into the availability report
  */
-const timestampWalkGapsReportOf = replicationStateService => ({
-  timestampWalkGaps: (replicationStateService.getResponses() ?? [])
+const timestampWalkGapsReportOf = replicationStateService => {
+  const gaps = (replicationStateService.getResponses() ?? [])
     .filter(response => !!response?.timestampWalkGap)
-    .map(({ resourceName, strategy, requestUri, timestampWalkGap }) => ({ resourceName, strategy, requestUri, ...timestampWalkGap }))
-});
+    .map(({ resourceName, strategy, requestUri, timestampWalkGap }) => ({ resourceName, strategy, requestUri, ...timestampWalkGap }));
+
+  // Within one resource: a stable sort keeps this order through the ordering by resource below.
+  const withinResource = Array.from(gaps).sort(
+    (a, b) =>
+      compareByCodeUnit(String(a.strategy), String(b.strategy)) ||
+      compareByCodeUnit(String(a.requestUri), String(b.requestUri)) ||
+      compareByCodeUnit(String(a.stuckAt), String(b.stuckAt))
+  );
+
+  return {
+    timestampWalkGaps: inMetadataOrder(withinResource, gap => gap.resourceName, Object.keys(replicationStateService.getMetadataMap?.() ?? {}))
+  };
+};
 
 /**
  * One line with everything the record set knows about itself, for the log at the end of a replication call.
@@ -1104,7 +1184,8 @@ const writeAnalyticsReports = async ({ outputPath, version, softwareVersion, ser
         ...consolidateResults({
           resourceAvailabilityMap: REPLICATION_STATE_SERVICE.getResourceAvailabilityMap(),
           responses: REPLICATION_STATE_SERVICE.getResponses(),
-          topLevelResourceCounts: REPLICATION_STATE_SERVICE.getTopLevelResourceCounts()
+          topLevelResourceCounts: REPLICATION_STATE_SERVICE.getTopLevelResourceCounts(),
+          metadataMap: REPLICATION_STATE_SERVICE.getMetadataMap()
         })
       })
     );
