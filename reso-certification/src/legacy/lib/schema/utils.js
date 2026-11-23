@@ -446,8 +446,56 @@ const changeKeyMapToList = errorCache => {
  */
 /** How many DISTINCT offending values to record per field on a type-mismatch finding.
  *  An enum field's values come from a picklist and stay small; a type error can be on free text, so the
- *  distinct set is unbounded and an uncapped tally could put hundreds of thousands of strings in a report. */
+ *  distinct set is unbounded and an uncapped tally could put hundreds of thousands of strings in a report.
+ *
+ *  WHICH values are recorded once a field has more than this many, THE SAMPLE RULE: the ones that sort first,
+ *  comparing the recorded strings by UTF-16 code unit (JavaScript's `<` on strings, which no locale changes). So
+ *  the list is decided by the values themselves and never by the order the records arrive in. It used to be the
+ *  first 25 met, which made the list, its counts and `valuesOmitted` a record of the arrival order. See
+ *  recordFailedValue. */
 const MAX_SCHEMA_VALUES_RECORDED = 25;
+
+/**
+ * Records one occurrence of an offending value on a field's node, under the sample rule above.
+ *
+ * The node holds at most MAX_SCHEMA_VALUES_RECORDED values at any moment, so memory stays bounded however many
+ * distinct values a field has. When a new value arrives at a full list, it takes the place of the listed value that
+ * sorts last if it sorts before it, and that value's occurrences move to `valuesOmitted`; otherwise the new
+ * occurrence is omitted.
+ *
+ * Why every listed count is the value's FULL count: the value that sorts last only ever moves earlier. A value turned
+ * away, or dropped, sorts after it and so can never be listed later; a value that is listed was therefore listed from
+ * its first occurrence, and every one of its occurrences was counted.
+ *
+ * `valuesOmitted` is, as before, the number of OCCURRENCES whose value is not listed, so the listed counts and it
+ * add up to the field's count.
+ *
+ * @param {{values?: Object, valuesOmitted?: number}} node the field's node in the cache
+ * @param {String} key the offending value as recorded
+ */
+const recordFailedValue = (node, key) => {
+  if (!node.values) node.values = {};
+
+  if (node.values[key]) {
+    node.values[key].count++;
+    return;
+  }
+
+  const listed = Object.keys(node.values);
+  if (listed.length < MAX_SCHEMA_VALUES_RECORDED) {
+    node.values[key] = { count: 1 };
+    return;
+  }
+
+  const last = listed.reduce((a, b) => (a > b ? a : b));
+  if (key < last) {
+    node.valuesOmitted = (node.valuesOmitted ?? 0) + node.values[last].count;
+    delete node.values[last];
+    node.values[key] = { count: 1 };
+  } else {
+    node.valuesOmitted = (node.valuesOmitted ?? 0) + 1;
+  }
+};
 
 const combineErrors = ({ errorCache, warningsCache, stats, version }) => {
   return {
@@ -595,14 +643,7 @@ const updateCacheAndStats = ({
           : Array.isArray(failedTypeValue)
             ? '(array)'
             : '(object)';
-      if (!node.values) node.values = {};
-      if (node.values[key]) {
-        node.values[key].count++;
-      } else if (Object.keys(node.values).length < MAX_SCHEMA_VALUES_RECORDED) {
-        node.values[key] = { count: 1 };
-      } else {
-        node.valuesOmitted = (node.valuesOmitted ?? 0) + 1;
-      }
+      recordFailedValue(node, key);
     }
   }
 
