@@ -110,6 +110,27 @@ describe('the values a type-mismatch finding lists do not depend on arrival orde
     expect(samples[0].valuesOmitted).toBeUndefined();
   });
 
+  it('lists the 25 that sort first of everything the strategies saw, when they saw different records', () => {
+    // Under the record limit the strategies reach different records. Each lists the 25 that sort first of what it
+    // saw; the run's list is the 25 that sort first of all of them, not the (up to 75) values of the three lists.
+    const occurrencesOf = (values: ReadonlyArray<string>) => OCCURRENCES.filter(value => values.includes(value));
+    const sorted = [...DISTINCT].sort();
+    const a = resultsOf(occurrencesOf(sorted.slice(0, 30)));
+    const b = resultsOf(occurrencesOf(sorted.slice(15, 40)));
+    const c = resultsOf(occurrencesOf(sorted.slice(5, 12)));
+    const merge = mergeSchemaValidationResults;
+    const samples = [merge(merge(a, b), c), merge(a, merge(b, c)), merge(merge(c, b), a), merge(b, merge(a, c))].map(results =>
+      sampleOf(nodeOf(results))
+    );
+    expect(distinctResults(samples)).toBe(1);
+    expect(samples[0].values).toEqual(firstByRule.map(value => `${value} x${countOf(value)}`));
+    const merged = nodeOf(merge(merge(a, b), c));
+    const listed = Object.values(merged.values ?? {}).reduce((sum, { count }) => sum + count, 0);
+    expect(listed + (merged.valuesOmitted ?? 0)).toBe(merged.count);
+    // the field's count stays the largest one strategy gave it: the merge never sums across strategies
+    expect(merged.count).toBe(Math.max(nodeOf(a).count, nodeOf(b).count, nodeOf(c).count, listed));
+  });
+
   it('gives the same merged sample whichever order two strategies saw the records in, and whichever is merged first', () => {
     const merged = SEEDS.map(seed => {
       const a = resultsOf(shuffled(OCCURRENCES, seed));

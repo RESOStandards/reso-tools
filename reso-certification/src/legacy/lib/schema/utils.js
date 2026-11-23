@@ -510,6 +510,27 @@ const changeKeyMapToList = errorCache => cacheInReportOrder(errorCache, { withKe
 const MAX_SCHEMA_VALUES_RECORDED = 25;
 
 /**
+ * The sample rule applied to a list that may hold more than the cap: the MAX_SCHEMA_VALUES_RECORDED values that sort
+ * first. For merging the lists of several strategies, which may have met different records: each lists the values
+ * that sort first of what it met, so the ones that sort first of all the lists together are the ones that sort first
+ * of everything the strategies met, each still with its full count.
+ *
+ * @param {Object} values `{ [value]: { count } }`
+ * @returns the same object when it is within the cap, otherwise a new one holding the values that sort first
+ */
+const firstValuesByRule = (values = {}) => {
+  const listed = Object.keys(values);
+  return listed.length <= MAX_SCHEMA_VALUES_RECORDED
+    ? values
+    : Object.fromEntries(
+      listed
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+        .slice(0, MAX_SCHEMA_VALUES_RECORDED)
+        .map(value => [value, values[value]])
+    );
+};
+
+/**
  * Records one occurrence of an offending value on a field's node, under the sample rule above.
  *
  * The node holds at most MAX_SCHEMA_VALUES_RECORDED values at any moment, so memory stays bounded however many
@@ -876,5 +897,6 @@ module.exports = {
   getValueForKeyField,
   isReservedKey,
   chunkPayload,
-  changeKeyMapToList
+  changeKeyMapToList,
+  firstValuesByRule
 };
