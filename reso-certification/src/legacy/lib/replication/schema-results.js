@@ -49,6 +49,8 @@ const mergeField = (a, b) => {
   const merged = { ...a, ...b };
   if (a.lookups || b.lookups) merged.lookups = mergeCounted(a.lookups, b.lookups);
   if (a.values || b.values) merged.values = mergeCounted(a.values, b.values);
+  // The keys of the expanded records this field brought in: united, as the resource's own keys are below.
+  if (a.keys || b.keys) merged.keys = { ...a.keys, ...b.keys };
 
   if (a.count !== undefined || b.count !== undefined) {
     // The recorded values are separate entries beneath the field, so the field holds at least their sum.
