@@ -47,14 +47,46 @@ const POSTAL_CODE_FIELD_NAME = 'PostalCode',
   ODATA_COUNT_PAYLOAD_KEY = '@odata.count';
 
 /**
- * Hashes JSON data
+ * A value with every object's properties in one order (by UTF-16 code unit), at every depth, so that two values
+ * holding the same data are the same text when serialized.
+ *
+ * A JSON object is an unordered set of name and value pairs: a server may write one record's fields in another order
+ * from one response to the next, and it is still the same record. An array's order is data, so arrays keep theirs
+ * (their elements are put in order inside). Only plain objects are rebuilt: anything else (a primitive, null, a
+ * value with its own serialization) is returned as it is.
+ *
+ * @param {*} value the value to put in order
+ * @returns {*} the same data, with every plain object's properties sorted by name
+ */
+const inCanonicalPropertyOrder = value => {
+  if (Array.isArray(value)) return value.map(inCanonicalPropertyOrder);
+  if (value === null || typeof value !== 'object') return value;
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map(name => [name, inCanonicalPropertyOrder(value[name])])
+  );
+};
+
+/**
+ * Hashes JSON data. The hash is of the data, not of the text it arrived as: the same properties and values written
+ * in another order give the same hash (see `inCanonicalPropertyOrder`).
+ *
+ * This is the one place a record's identity is worked out for the run's record set (`scorePayload`). It must stay
+ * deterministic in everything that is not data: a record that hashes differently on two visits is counted twice,
+ * and a count must never be high.
+ *
  * @param {Object} jsonData data to hash
  * @returns hash of jsonData
  */
 const hashJsonData = (jsonData, useFullHashes = false) => {
   try {
     // Use sha256 instead of sha3-256 for compatibility with Electron's BoringSSL
-    const hash = createHash('sha256').update(JSON.stringify(jsonData)).digest('hex');
+    const hash = createHash('sha256')
+      .update(JSON.stringify(inCanonicalPropertyOrder(jsonData)))
+      .digest('hex');
 
     //use shortened hashes by default
     return useFullHashes ? hash : hash.slice(0, NUM_SHORT_HASH_CHARACTERS - 1);
