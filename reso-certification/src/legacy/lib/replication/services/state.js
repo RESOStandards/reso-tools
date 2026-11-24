@@ -39,7 +39,9 @@ const createReplicationState = ({ recordKeySet } = {}) => {
    * What is still true of the key, for the DD 2.2 rewrite:
    *
    *   1. The key is `hashJsonData({ modelName, parentModelName, normalizedRecord })`: a SHA-256 truncated to 15 hex
-   *      characters, 60 bits (`NUM_SHORT_HASH_CHARACTERS` is 16 and is sliced to 16 - 1). The set hashes that
+   *      characters, 60 bits (`NUM_SHORT_HASH_CHARACTERS` is 16 and is sliced to 16 - 1). It is taken of the record
+   *      with every object's properties in one order, so a record whose fields a server writes in another order on
+   *      another fetch is the same key; the order of an array is data and stays in the key. The set hashes that
    *      string again to its own width. Two records that collide read as one, so the second is not counted:
    *      an undercount, which is the safe direction. Widening the set alone buys nothing; the 60 bits come first.
    *
@@ -47,8 +49,8 @@ const createReplicationState = ({ recordKeySet } = {}) => {
    *      entries, not a repeat. That is deliberate (availability is kept per parent), and it means this set cannot
    *      measure standalone-versus-expansion overlap. That needs a second key without the parent.
    *
-   *   3. The SHA-256 step is kept only so the keys match the ones this replaced. The set's own hash is enough and
-   *      about five times faster; dropping the SHA-256 belongs with the sampling rewrite.
+   *   3. The SHA-256 step is a leftover of the maps this replaced. The set's own hash is enough and about five
+   *      times faster; dropping the SHA-256 belongs with the sampling rewrite.
    *
    * Never window this set to a page or a walk: a server could then re-serve dense records on later pages and be
    * counted again.
