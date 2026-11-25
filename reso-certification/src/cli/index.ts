@@ -121,7 +121,8 @@ import {
   formatEndorsementStatusTable,
   formatProvenance,
   formatReviewItemsCsv,
-  formatReviewItemsTable
+  formatReviewItemsTable,
+  itemsClearLines
 } from './variations-review-command.js';
 
 /** The CLI's own version, from package.json — the single source, so `reso-cert -V` never drifts from the
@@ -1167,8 +1168,14 @@ program
               `(${duplicates.join(', ')}). Rows are shown as served; a larger --page-size, or none, avoids the split.`
           );
         }
+        // How items leave the list, after any list that has some. On stderr in every mode, so stdout stays exactly
+        // the JSON or the CSV for anything reading it.
+        const sayHowItemsClear = (): void => {
+          for (const line of itemsClearLines(items.length)) console.error(line);
+        };
         if (opts.json) {
           console.log(JSON.stringify(items, null, 2));
+          sayHowItemsClear();
           return;
         }
         // CSV is the only output meant to be redirected into a file, so it goes to stdout alone and
@@ -1177,10 +1184,12 @@ program
         if (opts.csv) {
           console.log(formatReviewItemsCsv(items));
           console.error(`${items.length} item(s) in review${opts.status ? ` with status ${opts.status}` : ''}.`);
+          sayHowItemsClear();
           return;
         }
         console.log(opts.provenance ? formatProvenance(items) : formatReviewItemsTable(items));
         console.error(`${items.length} item(s) in review${opts.status ? ` with status ${opts.status}` : ''}.`);
+        sayHowItemsClear();
       } catch (error) {
         console.error('Error:', error instanceof Error ? error.message : String(error));
         process.exitCode = 2;
@@ -1715,6 +1724,8 @@ program
             ...(computeToken ? { bearerToken: computeToken } : {})
           });
           process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+          // On stderr, so stdout stays exactly the report.
+          for (const line of itemsClearLines(summarizeVariations(report).total)) process.stderr.write(`${line}\n`);
         } else {
           const report = await findVariations({
             metadataReportJson,
@@ -1732,6 +1743,7 @@ program
           );
           // Never variations and never a failure: said after the summary, and the exit code is the same.
           for (const line of variationWarningLines(report, 'find-variations')) process.stderr.write(`${line}\n`);
+          for (const line of itemsClearLines(total)) process.stderr.write(`${line}\n`);
         }
         process.exitCode = 0;
       } catch (err) {
@@ -1976,7 +1988,7 @@ program
       if (result.dryRun) {
         console.log('Dry run: nothing was sent.');
         console.log(`  Would submit ${result.changeCount} change(s) for ${where}.`);
-        for (const line of runFolderLines(result.runFolder, 'Would send')) console.log(line);
+        for (const line of runFolderLines(result.runFolder, 'Would send', true)) console.log(line);
         console.log('  Everything currently on record for this report is replaced, not merged.');
         console.log('  Rerun without --dry-run to submit.');
         return;

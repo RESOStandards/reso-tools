@@ -39,11 +39,14 @@ const REPORT = {
   ]
 };
 
-const ROUTE = '/v2/certification/variations-reports/2.1/T00000076/50009/M00000100';
+const COORDINATES = `${REPORT.version}/${REPORT.providerUoi}/${REPORT.providerUsi}/${REPORT.recipientUoi}`;
+const ROUTE = `/v2/certification/variations-reports/${COORDINATES}`;
+/** Where the slot is asked for: its own route, at the same coordinates, never one under the report's. */
+const SLOT_ROUTE = `/v2/certification/variations-report-uploads/${COORDINATES}`;
 const UPLOADS = 'https://uploads.example.org/';
 
 const SLOT = {
-  uploadId: 'production-T00000076-1794900000000',
+  uploadId: '0b7e1f4c-3a52-4d0e-9c1b-2f6a8d9e0c11',
   url: UPLOADS,
   fields: { key: 'slot-key', policy: 'slot-policy' },
   expiresAt: '2026-11-17T20:00:00.000Z',
@@ -76,7 +79,7 @@ beforeEach(async () => {
   fetchMock = vi.fn(async (url: unknown) => {
     const address = String(url);
     if (address.startsWith(UPLOADS)) return answers.upload;
-    if (address.endsWith('/run-folder')) return answers.slot;
+    if (address.includes('/v2/certification/variations-report-uploads/')) return answers.slot;
     return answers.push;
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -160,19 +163,20 @@ describe('every push carries its run’s folder', () => {
     const order = fetchMock.mock.calls.map(([url]) => {
       const address = String(url);
       if (address.startsWith(UPLOADS)) return 'upload';
-      return address.endsWith('/run-folder') ? 'slot' : 'push';
+      return address.endsWith(SLOT_ROUTE) ? 'slot' : 'push';
     });
 
     expect(order).toEqual(['slot', 'upload', 'push']);
     expect(pushBody().runFolder).toEqual({ uploadId: SLOT.uploadId, bytes: result.runFolder.bytes, sha256: result.runFolder.sha256 });
-    expect(result.runFolder).toMatchObject({ files: 3, masked: 0, leftOut: [] });
+    expect(result.runFolder.files.map(file => file.path)).toEqual(['metadata-report.json', 'report.json', 'variations-report.json']);
+    expect(result.runFolder.leftOut).toEqual([]);
   });
 
-  it('asks for the slot at the report’s own coordinates, with the size and digest it will send', async () => {
+  it('asks for the slot on its own route at the report’s coordinates, with the size and digest it will send', async () => {
     const result = await submit();
-    const [url, init] = callsTo(address => address.endsWith('/run-folder'))[0] ?? [];
+    const [url, init] = callsTo(address => address.endsWith(SLOT_ROUTE))[0] ?? [];
 
-    expect(String(url)).toBe(`https://services.example.org${ROUTE}/run-folder`);
+    expect(String(url)).toBe(`https://services.example.org${SLOT_ROUTE}`);
     expect(JSON.parse(String((init as RequestInit).body))).toEqual({ bytes: result.runFolder.bytes, sha256: result.runFolder.sha256 });
   });
 
@@ -207,7 +211,7 @@ describe('every push carries its run’s folder', () => {
 
   it('takes the report’s own folder when none is named', async () => {
     const result = await submitVariationsReportViaService({ reportPath: join(folder, 'variations-report.json'), bearerToken: 'tok' });
-    expect(result.runFolder.files).toBe(3);
+    expect(result.runFolder.files).toHaveLength(3);
     expect(pushBody().runFolder.uploadId).toBe(SLOT.uploadId);
   });
 });
@@ -276,7 +280,13 @@ describe('a dry run touches nothing', () => {
     const result = await submit({ dryRun: true });
     expect(result.changeCount).toBe(2);
     expect(result.providerUoi).toBe('T00000076');
-    expect(result.runFolder).toMatchObject({ files: 3, leftOut: [] });
+    expect(result.runFolder.files).toEqual([
+      { path: 'metadata-report.json', bytes: 35 },
+      { path: 'report.json', bytes: 24 },
+      { path: 'variations-report.json', bytes: Buffer.byteLength(`${JSON.stringify(REPORT)}\n`) }
+    ]);
+    expect(result.runFolder.totalBytes).toBe(result.runFolder.files.reduce((sum, file) => sum + file.bytes, 0));
+    expect(result.runFolder.leftOut).toEqual([]);
   });
 
   it('needs no credentials, because it contacts nothing', async () => {

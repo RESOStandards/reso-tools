@@ -346,6 +346,9 @@ with `-u, --url <url>` (fetches and serializes the endpoint's `$metadata` in mem
 contexts: the auth flags authenticate the `--from-server` fetch; the `/compute` call
 authenticates to the Variations Service with `.env` service credentials.
 
+When it finds variations, it ends with how they clear, on stderr: "Items clear on your next run once
+your metadata covers them. Retest and submit after a change."
+
 ### `rcf`
 RESO Common Format certification. An RCF provider delivers data rather than a schema, so there is no
 `$metadata` to read: `rcf` infers the metadata report and the data-availability report from the payloads,
@@ -462,14 +465,20 @@ the metadata report above all. The folder is the one the report is in, unless `-
 another. It is compressed and uploaded before the report is sent, and the report is not sent unless
 the upload succeeded.
 
-- Only the files a run writes go: the reports, the metadata files, the request trace and the
-  variations reports. Anything else in the folder, such as an `rcf` run's input data or a config,
-  is left out and named in the output.
-- A credential in a request's address, such as an `access_token` query parameter, is masked in the
-  uploaded copy. The files on your disk are not changed.
+- Only the files a run writes go: the reports, the metadata files and the variations reports, each
+  exactly as the run wrote it. Anything else in the folder, such as an `rcf` run's input data, a
+  config or a `.env`, is left out unread and named in the output.
+- No credential goes. The request log (`data-availability-responses.json`) is always left out,
+  because it records every request's address, and a server that takes its token in the query
+  string has it there. Any other file holding something shaped like a credential (a token in an
+  address, an `Authorization` header, a bearer token, a JSON Web Token or a value named like a
+  secret) is left out whole and named, with the kind of credential and never its value. Nothing is
+  masked or changed: what goes is byte for byte what the run wrote.
 - A folder with no `metadata-report.json` is not a run's folder, and the submission is refused
   before anything is read or sent. Submit the report from the folder its run wrote.
-- A dry run packs the folder locally and says what would go, without sending it.
+- A folder packs to at most 1 GB. Over that, nothing is sent.
+- A dry run packs the folder locally and lists each file that would go, with its size, and the
+  total, without sending anything.
 
 ### `submit-variation-decisions`
 Apply a sheet of actions and comments to a variations report, then submit it. This is the review
@@ -790,7 +799,9 @@ reso-cert list-variation-reviews --status pending --csv > review.csv   # a sheet
 `--provenance` (one line per submitting tuple: when, which provider/USI/recipient, by whom,
 environment, role) · `--page-size <n>` (items per request; every page is fetched regardless) ·
 `--json` · `--csv`. The summary table shows the mapping, the strategy where the
-pool holds one, the tuple count and the earliest submission.
+pool holds one, the tuple count and the earliest submission. When there are items, the output ends
+with how they clear, on stderr so `--json` and `--csv` stay clean: "Items clear on your next run once
+your metadata covers them. Retest and submit after a change."
 
 **`--csv`** writes the sheet the desktop client exports, plus `Strategy`, `Status` and empty
 `Action` and `Comment` columns. That makes it a template rather than a report: fill in `Action`

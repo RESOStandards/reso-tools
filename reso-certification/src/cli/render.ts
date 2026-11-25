@@ -21,16 +21,14 @@ import type { RunFolderSummary } from '../variations/submit.js';
 import { maskSecrets } from './secrets.js';
 
 /**
- * What of the run's folder went with a push, or would on a dry run: one line, and one more naming anything in the
- * folder that no run writes, which was left out.
+ * What of the run's folder went with a push, or would on a dry run: one line with the count and the sizes, each file
+ * with its size when `listFiles` is set (a dry run lists them), and each entry left out with why.
  */
-export const runFolderLines = (folder: RunFolderSummary, verb: string): ReadonlyArray<string> => {
-  const masked = folder.masked > 0 ? `, ${folder.masked} credential value(s) masked in the copy` : '';
-  return [
-    `  ${verb} the run's folder: ${folder.files} file(s), ${humanizeBytes(folder.bytes)} packed${masked}.`,
-    ...(folder.leftOut.length > 0 ? [`  Left out, not written by a run: ${folder.leftOut.join(', ')}`] : [])
-  ];
-};
+export const runFolderLines = (folder: RunFolderSummary, verb: string, listFiles = false): ReadonlyArray<string> => [
+  `  ${verb} the run's folder: ${folder.files.length} file(s), ${humanizeBytes(folder.totalBytes)} in all, ${humanizeBytes(folder.bytes)} packed.`,
+  ...(listFiles ? folder.files.map(file => `    ${file.path} (${humanizeBytes(file.bytes)})`) : []),
+  ...(folder.leftOut.length > 0 ? ['  Left out:', ...folder.leftOut.map(entry => `    ${entry.name}: ${entry.reason}`)] : [])
+];
 
 /** Rendering mode derived from CLI flags. */
 export type RenderMode = 'default' | 'verbose' | 'silent';

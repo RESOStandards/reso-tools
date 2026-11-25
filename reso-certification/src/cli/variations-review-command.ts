@@ -8,6 +8,16 @@
 import type { EndorsementStatusRow, VariationReviewItem } from '../variations/review.js';
 import { cell, renderTable } from './table.js';
 
+/**
+ * How an item leaves the list, said after `find-variations` and `list-variation-reviews` print items. Items are worked
+ * out again on every run, so none is removed by hand: a run whose metadata covers an item no longer reports it.
+ * Wording approved by Josh, 2026-11-25; keep it verbatim.
+ */
+export const ITEMS_CLEAR_NOTE = 'Items clear on your next run once your metadata covers them. Retest and submit after a change.';
+
+/** What follows a list of `count` items: how they clear. Nothing follows an empty list, which has nothing to clear. */
+export const itemsClearLines = (count: number): ReadonlyArray<string> => (count > 0 ? [ITEMS_CLEAR_NOTE] : []);
+
 /** The variation key joins its segments with the unit separator; show it as dots. */
 const KEY_SEPARATOR = '';
 

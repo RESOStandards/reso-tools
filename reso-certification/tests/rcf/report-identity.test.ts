@@ -116,7 +116,7 @@ describe('the report rcf writes for submit', () => {
       ...IDENTITY,
       version: '2.1',
       changeCount: 2,
-      runFolder: expect.objectContaining({ files: 1, leftOut: [] }),
+      runFolder: expect.objectContaining({ files: [{ path: 'metadata-report.json', bytes: 3 }], leftOut: [] }),
       dryRun: true
     });
   });

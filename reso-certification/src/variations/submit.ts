@@ -29,12 +29,16 @@
  * as an RCF cloud run's data does, and the push names the upload. The upload comes first and the push
  * is not sent unless it landed: a review is never started without its folder.
  *
- * The service's side, which this assumes:
- *   POST {REPORT_ROUTE}/{version}/{providerUoi}/{providerUsi}/{recipientUoi}/run-folder
- *     body { bytes, sha256 } → { uploadId, url, fields, expiresAt, maxBytes }
- *     The slot is for the caller's own organization's results directory, one folder per push.
+ * The service's side (reso-certification-backend, `run-folders`):
+ *   POST {UPLOADS_ROUTE}/{version}/{providerUoi}/{providerUsi}/{recipientUoi}
+ *     body { bytes, sha256 } → 201 { uploadId, url, fields, expiresAt, maxBytes }
+ *     The slot is for that report's results directory, for an organization the caller holds, in the
+ *     token's environment. Its own path rather than one under REPORT_ROUTE, whose routes take a free
+ *     fifth segment. The POST it signs fixes the key, the size and the SHA-256, which S3 checks.
+ *     409 when someone else holds the report's lock, as the push would be.
  *   POST {REPORT_ROUTE}/{version}/{providerUoi}/{providerUsi}/{recipientUoi}
- *     body gains runFolder { uploadId, bytes, sha256 }; refused unless that upload is there at that size.
+ *     body gains runFolder { uploadId, bytes, sha256 }; refused unless that upload is the report's
+ *     current slot and S3 holds it at that size and SHA-256.
  */
 
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -52,10 +56,10 @@ import {
 import type { LockHolderInfo } from '../sdk/common.js';
 import { countBucketedEntries } from './constants.js';
 import type { LevelBuckets } from './constants.js';
-import { type PackedRunFolder, packRunFolder } from './run-folder.js';
+import { type LeftOut, type PackedRunFolder, packRunFolder } from './run-folder.js';
 
 const REPORT_ROUTE = '/v2/certification/variations-reports';
-const RUN_FOLDER_ROUTE = 'run-folder';
+const UPLOADS_ROUTE = '/v2/certification/variations-report-uploads';
 
 export interface SubmitVariationsReportInput {
   /** Path to the `variations-report.json` a DD or rcf run produced. */
@@ -98,23 +102,24 @@ export interface SubmitVariationsReportResult {
   readonly dryRun: boolean;
 }
 
-/** What of the run's folder went with the push. */
+/** What of the run's folder went with the push, or would on a dry run. */
 export interface RunFolderSummary {
-  readonly files: number;
-  /** The packed size. */
+  /** Each file packed, with its size on disk, exactly as the run wrote it. */
+  readonly files: ReadonlyArray<{ readonly path: string; readonly bytes: number }>;
+  /** The files' size on disk, together. */
+  readonly totalBytes: number;
+  /** The packed size: what is uploaded. */
   readonly bytes: number;
   readonly sha256: string;
-  /** Credential values masked in the copy. */
-  readonly masked: number;
-  /** Entries in the folder that no run writes, left out. */
-  readonly leftOut: ReadonlyArray<string>;
+  /** Entries in the folder that were not packed, each with why. */
+  readonly leftOut: ReadonlyArray<LeftOut>;
 }
 
 const summaryOf = (packed: PackedRunFolder): RunFolderSummary => ({
-  files: packed.files.length,
+  files: packed.files.map(({ path, bytes }) => ({ path, bytes })),
+  totalBytes: packed.files.reduce((sum, file) => sum + file.bytes, 0),
   bytes: packed.bytes,
   sha256: packed.sha256,
-  masked: packed.masked,
   leftOut: packed.leftOut
 });
 
@@ -168,9 +173,17 @@ const lockFrom = (body: unknown): LockHolderInfo | undefined => {
   return { displayName, email, expiresAt, ...(typeof heldByProviderUoi === 'string' ? { heldByProviderUoi } : {}) };
 };
 
+/** A report's four coordinates, as path segments. */
+const coordinatePath = (c: ReturnType<typeof coordinatesOf>): string =>
+  [c.version, c.providerUoi, c.providerUsi, c.recipientUoi].map(encodeURIComponent).join('/');
+
 /** The route a report is addressed by: its four coordinates. */
 const reportUrl = (servicesUrl: string, c: ReturnType<typeof coordinatesOf>): string =>
-  `${servicesUrl}${REPORT_ROUTE}/${encodeURIComponent(c.version)}/${encodeURIComponent(c.providerUoi)}/${encodeURIComponent(c.providerUsi)}/${encodeURIComponent(c.recipientUoi)}`;
+  `${servicesUrl}${REPORT_ROUTE}/${coordinatePath(c)}`;
+
+/** The route a slot for the report's run folder is asked for at: the same coordinates. */
+const uploadsUrl = (servicesUrl: string, c: ReturnType<typeof coordinatesOf>): string =>
+  `${servicesUrl}${UPLOADS_ROUTE}/${coordinatePath(c)}`;
 
 /**
  * The error a refusal stands for, or `undefined` for a success. Shared by the slot request and the push, so the two
@@ -222,7 +235,7 @@ const requestRunFolderSlot = async (
   fromCli: boolean | undefined
 ): Promise<UploadSlot> => {
   const what = "Asking where to upload the run's folder";
-  const response = await fetch(`${url}/${RUN_FOLDER_ROUTE}`, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body: JSON.stringify({ bytes: packed.bytes, sha256: packed.sha256 })
@@ -292,7 +305,7 @@ export const submitVariationsReportViaService = async (input: SubmitVariationsRe
     const url = reportUrl(servicesUrl, coordinates);
 
     // The folder first. The push is not sent unless it landed, so no review starts without its run.
-    const slot = await requestRunFolderSlot(url, token, packed, input.fromCli);
+    const slot = await requestRunFolderSlot(uploadsUrl(servicesUrl, coordinates), token, packed, input.fromCli);
     await uploadToSlot(slot, packed.path);
 
     const response = await fetch(url, {

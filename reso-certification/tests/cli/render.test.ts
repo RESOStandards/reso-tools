@@ -203,16 +203,33 @@ describe('printRunSummary — certification', () => {
 });
 
 describe('runFolderLines', () => {
-  const folder = { files: 9, bytes: 4_404_019, sha256: 'a'.repeat(64), masked: 0, leftOut: [] };
+  const folder = {
+    files: [
+      { path: 'metadata-report.json', bytes: 3_145_728 },
+      { path: 'report.json', bytes: 2048 }
+    ],
+    totalBytes: 3_147_776,
+    bytes: 524_288,
+    sha256: 'a'.repeat(64),
+    leftOut: []
+  };
 
   it("says what of the run's folder went, in one line", () => {
-    expect(runFolderLines(folder, 'Stored')).toEqual(["  Stored the run's folder: 9 file(s), 4.2 MB packed."]);
+    expect(runFolderLines(folder, 'Stored')).toEqual(["  Stored the run's folder: 2 file(s), 3.0 MB in all, 512.0 KB packed."]);
   });
 
-  it('counts masked credentials and names what was left out', () => {
-    expect(runFolderLines({ ...folder, masked: 2, leftOut: ['config.json', 'listings.json'] }, 'Would send')).toEqual([
-      "  Would send the run's folder: 9 file(s), 4.2 MB packed, 2 credential value(s) masked in the copy.",
-      '  Left out, not written by a run: config.json, listings.json'
+  it('lists each file with its size when asked, as a dry run does, and names what was left out and why', () => {
+    const leftOut = [
+      { name: 'config.json', reason: 'not written by a run' },
+      { name: 'report-detailed.json', reason: 'holds what looks like a bearer token' }
+    ];
+    expect(runFolderLines({ ...folder, leftOut }, 'Would send', true)).toEqual([
+      "  Would send the run's folder: 2 file(s), 3.0 MB in all, 512.0 KB packed.",
+      '    metadata-report.json (3.0 MB)',
+      '    report.json (2.0 KB)',
+      '  Left out:',
+      '    config.json: not written by a run',
+      '    report-detailed.json: holds what looks like a bearer token'
     ]);
   });
 });
