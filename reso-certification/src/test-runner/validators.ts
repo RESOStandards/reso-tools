@@ -64,6 +64,9 @@ export const validateStatusCodeRange = (response: ODataResponse, min: number, ma
  * Validates the EntityId header is present when the response status is 204.
  * Per OData, EntityId MUST be present on 204 responses for create/update so the
  * client can identify the affected resource. Skipped for non-204 responses.
+ *
+ * `EntityId` is the OData 4.01 name. OData 4.0 named the header `OData-EntityId`, and RCP-10 accepts it when the
+ * response's OData-Version is 4.0 (transport #265).
  */
 export const validateEntityIdHeader = (response: ODataResponse): TestAssertion => {
   if (response.status !== 204) {
@@ -72,7 +75,8 @@ export const validateEntityIdHeader = (response: ODataResponse): TestAssertion =
     });
   }
 
-  const value = response.headers.entityid;
+  const odata40Name = response.headers['odata-version'] === '4.0' ? response.headers['odata-entityid'] : undefined;
+  const value = response.headers.entityid ?? odata40Name;
   return assertion('EntityId header is present (required for 204)', value ? 'pass' : 'fail', {
     expected: '(non-empty)',
     actual: value ?? '(missing)',
@@ -87,8 +91,22 @@ export const validateEntityIdHeader = (response: ODataResponse): TestAssertion =
  * 3. References the resource being edited (contains the resource name)
  *
  * Returns up to 3 assertions. If the header is missing, only the presence check is returned.
+ *
+ * `onStatus` limits the check to the response codes its step names ("if the response code was 200"); any other code
+ * gets one skipped assertion.
  */
-export const validateLocationHeader = (response: ODataResponse, resource: string): ReadonlyArray<TestAssertion> => {
+export const validateLocationHeader = (
+  response: ODataResponse,
+  resource: string,
+  options: { readonly onStatus?: ReadonlyArray<number> } = {}
+): ReadonlyArray<TestAssertion> => {
+  if (options.onStatus && !options.onStatus.includes(response.status)) {
+    return [
+      assertion(`Location header check (not applicable for ${response.status})`, 'skip', {
+        gherkinStep: `the response header "Location" "MUST" "be present" if the response code was ${options.onStatus.join(' or ')}`
+      })
+    ];
+  }
   const value = response.headers.location;
 
   const presentAssertion = assertion('Location header is present', value ? 'pass' : 'fail', {
@@ -116,14 +134,32 @@ export const validateLocationHeader = (response: ODataResponse, resource: string
   return [presentAssertion, urlAssertion, resourceAssertion];
 };
 
-/** Validates the Preference-Applied header matches the expected value (return=representation or return=minimal). */
-export const validatePreferenceApplied = (response: ODataResponse, expected: 'return=representation' | 'return=minimal'): TestAssertion => {
+/**
+ * Validates the Preference-Applied header matches the expected value (return=representation or return=minimal).
+ *
+ * `onStatus` limits the check to the response codes its step names: a returned representation (201 or 200) MUST carry
+ * return=representation, and a 204 is not held to it. `ifPresent` makes the header optional and checks it only when it
+ * was sent, as on the return=minimal create's 204 (transport #272).
+ */
+export const validatePreferenceApplied = (
+  response: ODataResponse,
+  expected: 'return=representation' | 'return=minimal',
+  options: { readonly onStatus?: ReadonlyArray<number>; readonly ifPresent?: boolean } = {}
+): TestAssertion => {
+  const codes = options.onStatus ? ` if the response code was ${options.onStatus.join(' or ')}` : '';
+  const gherkinStep = `the Preference-Applied response header${options.ifPresent ? ', if present,' : ''} is \`${expected}\`${codes}`;
+  if (options.onStatus && !options.onStatus.includes(response.status)) {
+    return assertion(`Preference-Applied header check (not applicable for ${response.status})`, 'skip', { gherkinStep });
+  }
   const value = response.headers['preference-applied'];
+  if (options.ifPresent && value === undefined) {
+    return assertion('Preference-Applied header check (optional, not sent)', 'skip', { gherkinStep });
+  }
   const valid = value === expected;
   return assertion(`Preference-Applied header is ${expected}`, valid ? 'pass' : 'fail', {
     expected,
     actual: value ?? '(missing)',
-    gherkinStep: `the Preference-Applied response header is \`${expected}\``
+    gherkinStep
   });
 };
 
