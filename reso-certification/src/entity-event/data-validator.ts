@@ -193,7 +193,7 @@ const assertKeyAnswer = (
   if (answer.kind === 'record') {
     return [
       { description: `${subject}: returned by key`, status: 'pass' },
-      ...validateRecordAgainstMetadata(answer.record, entityType, strict)
+      ...validateRecordAgainstMetadata(answer.record, entityType, strict).map(asNewlyCheckedWarning)
     ];
   }
   if (answer.kind === 'not-found') {
@@ -205,6 +205,17 @@ const assertKeyAnswer = (
     { description: `${subject}: server error on the request by key`, status: 'warn', expected: BY_KEY_EXPECTED, actual: answer.answer }
   ];
 };
+
+/**
+ * A record reached only by key (past the first page, or behind a failed query for several) was never validated
+ * before this check asked for missing keys by key. A server that passed before must not fail on retest, so a
+ * validation failure in such a record is a warning until the working group decides otherwise (RESO versioning:
+ * a new or tightened testing rule on a ratified specification waits for the next major). Passes are unchanged.
+ */
+const asNewlyCheckedWarning = (assertion: TestAssertion): TestAssertion =>
+  assertion.status === 'fail'
+    ? { ...assertion, status: 'warn', description: `${assertion.description} (warning: newly checked, the record was reached by key)` }
+    : assertion;
 
 /**
  * Checks one set of keys of one resource: the query for several records first, then each key it did not

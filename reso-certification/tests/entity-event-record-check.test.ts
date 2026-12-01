@@ -161,11 +161,22 @@ describe('a record missing from the query for several is asked for by key', () =
     expect(find(report, `${RESOURCE}('p3'): returned by key`)?.status).toBe('pass');
   });
 
-  it('a record returned by key is validated like a record from the query for several', async () => {
+  it('a record returned by key is validated, and a mismatch in it is a warning: it was never checked before', async () => {
     seedRecords(['p1']);
     seedRecords(['p2'], { ListPrice: 'not a number' });
 
     const report = await run({ batchOmitsKeys: ['p2'] });
+
+    const mismatch = recordCheck(report).assertions.find(a => a.description.startsWith('ListPrice: type mismatch'));
+    expect(mismatch?.status).toBe('warn');
+    expect(mismatch?.description).toContain('newly checked, the record was reached by key');
+    expect(recordCheck(report).passed).toBe(true);
+  });
+
+  it('a mismatch in a record from the query for several still fails, as it did before', async () => {
+    seedRecords(['p1'], { ListPrice: 'not a number' });
+
+    const report = await run();
 
     expect(recordCheck(report).passed).toBe(false);
     expect(find(report, 'ListPrice: type mismatch')?.status).toBe('fail');

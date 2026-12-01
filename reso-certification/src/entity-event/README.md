@@ -55,7 +55,7 @@ The `data-validation` scenario checks the records that the sampled events point 
 
 | Answer by Key | Result |
 |---------------|--------|
-| `HTTP 200` with the record | A valid sample. The record is validated like one from the query. |
+| `HTTP 200` with the record | A valid sample. The record is validated like one from the query, but a validation failure in it is a warning, not a failure: earlier versions of the check never validated a record reached only by key, and a server that passed before must not fail on retest. |
 | `HTTP 404` | A valid sample. The record is no longer available. |
 | Anything else: another status, a timeout or a network error | A server error, reported as a warning that names the key and the status. It does not fail the check. |
 
