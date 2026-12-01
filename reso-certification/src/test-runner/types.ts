@@ -142,8 +142,29 @@ export interface ODataResponse {
 
 // ── Mock Server ──
 
+/**
+ * How a compliant Add/Edit server may answer, beyond the reference behavior (every option off). Each is something RCP-10
+ * allows, so a run against it must pass: used to test that the engine holds each step to the response that carries it.
+ */
+export interface AddEditMockBehavior {
+  /** Answer every create and update with 204, as a server that cannot return the representation does. */
+  readonly minimalOnly?: boolean;
+  /** Leave out Preference-Applied on a minimal (204) answer, which OData makes optional there. */
+  readonly omitPreferenceAppliedOnMinimal?: boolean;
+  /** Leave out Location on a 204 update; RCP-10 requires it only on a 200. */
+  readonly omitUpdateLocationOn204?: boolean;
+  /** Answer as an OData 4.0 server: OData-Version 4.0, and the 4.0 header name OData-EntityId. */
+  readonly odata40?: boolean;
+  /**
+   * NOT compliant, for tests of the warning path: an update is answered but not kept, so the follow-up GET returns the
+   * record as it was before it.
+   */
+  readonly getReturnsStaleRecord?: boolean;
+}
+
 export interface MockServerOptions {
   readonly port?: number;
   readonly metadataXml: string;
   readonly resource: string;
+  readonly behavior?: AddEditMockBehavior;
 }

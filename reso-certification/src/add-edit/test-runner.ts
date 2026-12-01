@@ -399,7 +399,8 @@ const runCreateSucceedsRepresentation = async (
   assertions.push(validateODataVersionHeader(response));
   assertions.push(validateEntityIdHeader(response));
   assertions.push(...validateLocationHeader(response, config.resource));
-  assertions.push(validatePreferenceApplied(response, 'return=representation'));
+  // A returned representation (201) MUST carry return=representation; a 204 is not held to it (RCP-10, transport #265).
+  assertions.push(validatePreferenceApplied(response, 'return=representation', { onStatus: [201] }));
 
   if (response.status !== 204) {
     assertions.push(validateJsonResponse(response));
@@ -453,7 +454,8 @@ const runCreateSucceedsMinimal = async (
   assertions.push(validateODataVersionHeader(response));
   assertions.push(validateEntityIdHeader(response));
   assertions.push(...validateLocationHeader(response, config.resource));
-  assertions.push(validatePreferenceApplied(response, 'return=minimal'));
+  // Optional on the minimal 204; when sent it must say return=minimal (RCP-10, transport #272).
+  assertions.push(validatePreferenceApplied(response, 'return=minimal', { onStatus: [204], ifPresent: true }));
 
   // Follow-up GET
   const locationUrl = response.headers.location;
@@ -504,6 +506,34 @@ const runCreateFails = async (
 
 // ── Update Scenarios ──
 
+/** A failure reported as a warning, with the reason in its description. Passes and skips are unchanged. */
+const asWarning =
+  (reason: string) =>
+  (check: TestAssertion): TestAssertion =>
+    check.status === 'fail' ? { ...check, status: 'warn', description: `${check.description} (warning: ${reason})` } : check;
+
+/**
+ * The follow-up GET after an update goes to the URL the PATCH was made to (RCP-10, transport #265). Before that change
+ * the GET went to the Location header and was skipped when there was none, so an update answered without Location was
+ * never followed up. A failure on that newly checked path is a warning, not a fail: a server that passed under the old
+ * tests must not fail on retest, and making it a fail is a working-group decision (warn-then-fail).
+ */
+const followUpAfterUpdate = async (
+  patchUrl: string,
+  response: ODataResponse,
+  authToken: string,
+  sendPayload: Record<string, unknown>
+): Promise<ReadonlyArray<TestAssertion>> => {
+  const getResponse = await odataRequest({ method: 'GET', url: patchUrl, authToken });
+  const checks: ReadonlyArray<TestAssertion> = [
+    validateStatusCode(getResponse, [200]),
+    validateODataVersionHeader(getResponse),
+    ...validateResponseContainsPayload(getResponse.body, sendPayload)
+  ];
+  const followedUpBefore = Boolean(response.headers.location);
+  return followedUpBefore ? checks : checks.map(asWarning('newly checked: the update was answered without a Location header'));
+};
+
 /** PATCH with Prefer: return=representation. Validates 200 response, @odata.etag, and follow-up GET. */
 const runUpdateSucceedsRepresentation = async (
   config: TestConfig,
@@ -530,8 +560,9 @@ const runUpdateSucceedsRepresentation = async (
   assertions.push(validateStatusCode(response, [200, 204]));
   assertions.push(validateODataVersionHeader(response));
   assertions.push(validateEntityIdHeader(response));
-  assertions.push(...validateLocationHeader(response, config.resource));
-  assertions.push(validatePreferenceApplied(response, 'return=representation'));
+  // Location and Preference-Applied apply to the 200 that returns the representation (RCP-10, transport #265).
+  assertions.push(...validateLocationHeader(response, config.resource, { onStatus: [200] }));
+  assertions.push(validatePreferenceApplied(response, 'return=representation', { onStatus: [200] }));
 
   if (response.status !== 204) {
     assertions.push(validateJsonResponse(response));
@@ -542,18 +573,7 @@ const runUpdateSucceedsRepresentation = async (
     assertions.push(...validateResponseContainsPayload(response.body, sendPayload));
   }
 
-  // Follow-up GET
-  const locationUrl = response.headers.location;
-  if (locationUrl) {
-    const getResponse = await odataRequest({
-      method: 'GET',
-      url: rebaseUrl(locationUrl, config.serverUrl),
-      authToken
-    });
-    assertions.push(validateStatusCode(getResponse, [200]));
-    assertions.push(validateODataVersionHeader(getResponse));
-    assertions.push(...validateResponseContainsPayload(getResponse.body, sendPayload));
-  }
+  assertions.push(...(await followUpAfterUpdate(url, response, authToken, sendPayload)));
 
   return buildScenarioResult('update-succeeds-representation', SCENARIO_TAGS['update-succeeds-representation'], assertions, start);
 };
@@ -584,20 +604,10 @@ const runUpdateSucceedsMinimal = async (
   assertions.push(validateStatusCode(response, [200, 204]));
   assertions.push(validateODataVersionHeader(response));
   assertions.push(validateEntityIdHeader(response));
-  assertions.push(...validateLocationHeader(response, config.resource));
+  // Location applies to a 200 (RCP-10, transport #265).
+  assertions.push(...validateLocationHeader(response, config.resource, { onStatus: [200] }));
 
-  // Follow-up GET
-  const locationUrl = response.headers.location;
-  if (locationUrl) {
-    const getResponse = await odataRequest({
-      method: 'GET',
-      url: rebaseUrl(locationUrl, config.serverUrl),
-      authToken
-    });
-    assertions.push(validateStatusCode(getResponse, [200]));
-    assertions.push(validateODataVersionHeader(getResponse));
-    assertions.push(...validateResponseContainsPayload(getResponse.body, sendPayload));
-  }
+  assertions.push(...(await followUpAfterUpdate(url, response, authToken, sendPayload)));
 
   return buildScenarioResult('update-succeeds-minimal', SCENARIO_TAGS['update-succeeds-minimal'], assertions, start);
 };

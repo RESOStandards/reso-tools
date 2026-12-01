@@ -285,3 +285,78 @@ describe('validateODataError', () => {
     expect(targetCheck?.status).toBe('fail');
   });
 });
+
+// ── The adopted RCP-10 (transport #265, #272): each step applies to the response that carries it ──
+
+describe('validateEntityIdHeader on an OData 4.0 response', () => {
+  it('accepts OData-EntityId, the OData 4.0 name, when OData-Version is 4.0', () => {
+    const result = validateEntityIdHeader(makeResponse({ status: 204, headers: { 'odata-version': '4.0', 'odata-entityid': '123' } }));
+    expect(result.status).toBe('pass');
+  });
+
+  it('still accepts EntityId from an OData 4.0 server', () => {
+    const result = validateEntityIdHeader(makeResponse({ status: 204, headers: { 'odata-version': '4.0', entityid: '123' } }));
+    expect(result.status).toBe('pass');
+  });
+
+  it('does not accept OData-EntityId alone when OData-Version is 4.01', () => {
+    const result = validateEntityIdHeader(makeResponse({ status: 204, headers: { 'odata-version': '4.01', 'odata-entityid': '123' } }));
+    expect(result.status).toBe('fail');
+  });
+});
+
+describe('validateLocationHeader for one response code', () => {
+  it('does not apply to a 204 when the step names a 200', () => {
+    const results = validateLocationHeader(makeResponse({ status: 204, headers: {} }), 'Property', { onStatus: [200] });
+    expect(results.every(r => r.status === 'skip')).toBe(true);
+  });
+
+  it('still requires Location on the 200 it names', () => {
+    const results = validateLocationHeader(makeResponse({ status: 200, headers: {} }), 'Property', { onStatus: [200] });
+    expect(results[0].status).toBe('fail');
+  });
+});
+
+describe('validatePreferenceApplied for one response code', () => {
+  it('does not apply to a 204 when the step names a 201', () => {
+    const result = validatePreferenceApplied(makeResponse({ status: 204, headers: {} }), 'return=representation', { onStatus: [201] });
+    expect(result.status).toBe('skip');
+  });
+
+  it('still requires return=representation on the 201 it names', () => {
+    const result = validatePreferenceApplied(makeResponse({ status: 201, headers: {} }), 'return=representation', { onStatus: [201] });
+    expect(result.status).toBe('fail');
+  });
+});
+
+describe('validatePreferenceApplied when the header is optional', () => {
+  const minimalIfPresent = { onStatus: [204], ifPresent: true } as const;
+
+  it('passes a 204 that sends no Preference-Applied', () => {
+    const result = validatePreferenceApplied(makeResponse({ status: 204, headers: {} }), 'return=minimal', minimalIfPresent);
+    expect(result.status).toBe('skip');
+  });
+
+  it('passes a 204 that sends return=minimal', () => {
+    const result = validatePreferenceApplied(
+      makeResponse({ status: 204, headers: { 'preference-applied': 'return=minimal' } }),
+      'return=minimal',
+      minimalIfPresent
+    );
+    expect(result.status).toBe('pass');
+  });
+
+  it('fails a 204 whose header claims return=representation', () => {
+    const result = validatePreferenceApplied(
+      makeResponse({ status: 204, headers: { 'preference-applied': 'return=representation' } }),
+      'return=minimal',
+      minimalIfPresent
+    );
+    expect(result.status).toBe('fail');
+  });
+
+  it('does not apply to a 201', () => {
+    const result = validatePreferenceApplied(makeResponse({ status: 201, headers: {} }), 'return=minimal', minimalIfPresent);
+    expect(result.status).toBe('skip');
+  });
+});
