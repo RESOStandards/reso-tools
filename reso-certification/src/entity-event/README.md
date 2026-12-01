@@ -36,7 +36,7 @@ reso-cert entity-event --config sample-configs/entity-event-config.json
 | query-orderby-top-skip | `$orderby`, `$top`, `$skip` work on EntityEvent |
 | query-count | `$count=true` returns `@odata.count` |
 | incremental-sync | Events after the newest one at the start: polled for (observe) or queried after the canary writes (full) |
-| data-validation | Batch fetch and validate EntityEvent record structure |
+| data-validation | The records sampled events point to: each is returned, or answers `HTTP 404` by key (see [Record Check](#record-check)) |
 
 ### Full Mode Only (3 additional scenarios)
 
@@ -45,6 +45,27 @@ reso-cert entity-event --config sample-configs/entity-event-config.json
 | create-triggers-event | POST to writable resource creates an EntityEvent entry |
 | update-triggers-event | PATCH to writable resource creates an EntityEvent with higher sequence |
 | delete-triggers-event | DELETE creates an EntityEvent with higher sequence |
+
+## Record Check
+
+The `data-validation` scenario checks the records that the sampled events point to. The [EntityEvent specification](https://github.com/RESOStandards/transport/blob/main/proposals/entity-events.md) asks, for each record in a sample of events, that either the record is returned or an `HTTP 404` response says it is no longer available. The check asks in two steps:
+
+1. **The query for several records comes first.** One `in` query per resource for the sampled keys, up to `--batch-size` keys per request, a single page. A record missing from the answer is never a failure. `@odata.nextLink` is not followed in this check.
+2. **Each missing key is then asked for by itself,** `GET /Resource('key')`. The answer decides:
+
+| Answer by Key | Result |
+|---------------|--------|
+| `HTTP 200` with the record | A valid sample. The record is validated like one from the query. |
+| `HTTP 404` | A valid sample. The record is no longer available. |
+| Anything else: another status, a timeout or a network error | A server error, reported as a warning that names the key and the status. It does not fail the check. |
+
+A query for several records that does not answer `HTTP 200` is reported as a warning, and each of its keys is asked for by key.
+
+The check fails when no sampled record gives a valid sample at all, from the query or by key: there is no valid sample to certify on (decided by the Transport Workgroup chair, 2026-11-30).
+
+A `ResourceName` that is not found in the metadata is a warning that does not fail the check, and its records are not asked for.
+
+In the report, `notFoundKeys` lists the keys that answered `HTTP 404` by key, and `eventsValidated` counts the records returned, by the query or by key.
 
 ## Pipeline
 
@@ -71,9 +92,11 @@ reso-cert entity-event --config sample-configs/entity-event-config.json
 ```
 src/entity-event/
 ├── test-runner.ts           # Runs all scenarios
+├── data-validator.ts        # The record check
 ├── compliance-report.ts     # Generates Cert API compatible report
 ├── types.ts                 # EntityEvent-specific types
 ├── mock/
-│   └── server.ts            # Mock EntityEvent server for testing
+│   ├── server.ts            # Mock EntityEvent server for testing
+│   └── handlers.ts          # Its routes, and the ways it can be told to misbehave
 └── index.ts                 # Exports
 ```
