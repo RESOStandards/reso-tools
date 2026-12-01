@@ -24,6 +24,34 @@ const canaryStore = new Map<string, Record<string, unknown>>();
 /** Base URL, set when the server starts. */
 let baseUrl = 'http://localhost:8800';
 
+/**
+ * Ways the mock can misbehave when asked for the records events point to. Every one is off by default, so a mock
+ * that sets none answers as it always has. They apply to the two reads the record check makes, the collection
+ * query (`GET /Resource?$filter=...`) and the request by key (`GET /Resource('key')`), and to nothing else.
+ */
+export interface RecordCheckBehaviors {
+  /** Keys the collection query leaves out of its answer although the records exist, as a first page would. */
+  readonly batchOmitsKeys?: ReadonlyArray<string>;
+  /** The status the collection query answers with instead of `200`. */
+  readonly batchStatus?: number;
+  /** The status a request by key answers with, per key, instead of the stored record: `404`, `500` and so on. */
+  readonly keyStatuses?: Readonly<Record<string, number>>;
+  /** Keys whose request by key gets no answer at all: the connection is closed without a response. */
+  readonly keyDropsConnection?: ReadonlyArray<string>;
+  /** A server with no valid sample: every record read, the collection query and each request by key, answers this status. */
+  readonly noValidSampleStatus?: number;
+}
+
+const NO_RECORD_CHECK_BEHAVIORS: RecordCheckBehaviors = {};
+
+let recordCheckBehaviors: RecordCheckBehaviors = NO_RECORD_CHECK_BEHAVIORS;
+
+/** The query option the mock puts in the `@odata.nextLink` of a collection answer that left keys out. */
+export const NEXT_PAGE_OPTION = '$skiptoken';
+
+/** Every read of the canary resource since the last reset, as the path and query the mock received, in order. */
+let recordReads: string[] = [];
+
 // ── Helpers ──
 
 const extractKey = (path: string): string | undefined => {
@@ -31,12 +59,12 @@ const extractKey = (path: string): string | undefined => {
   return match?.[1];
 };
 
-const addEntityEvent = (resourceName: string, resourceRecordKey: string): void => {
+const addEntityEvent = (resourceName: string, resourceRecordKey: string, withRecordUrl = true): void => {
   entityEvents.push({
     EntityEventSequence: nextSequence++,
     ResourceName: resourceName,
     ResourceRecordKey: resourceRecordKey,
-    ResourceRecordUrl: `${baseUrl}/${resourceName}('${resourceRecordKey}')`
+    ...(withRecordUrl ? { ResourceRecordUrl: `${baseUrl}/${resourceName}('${resourceRecordKey}')` } : {})
   });
 };
 
@@ -92,16 +120,30 @@ export const resetStore = (): void => {
   entityEvents = [];
   nextSequence = 1;
   canaryStore.clear();
+  recordCheckBehaviors = NO_RECORD_CHECK_BEHAVIORS;
+  recordReads = [];
+};
+
+/** The reads of the canary resource since the last reset: collection queries and requests by key, in order. */
+export const getRecordReads = (): ReadonlyArray<string> => [...recordReads];
+
+/** Turns record-check misbehaviors on. `resetStore` turns every one off again. */
+export const setRecordCheckBehaviors = (behaviors: RecordCheckBehaviors): void => {
+  recordCheckBehaviors = behaviors;
 };
 
 export const seedEntityEvents = (
   events: ReadonlyArray<{
     ResourceName: string;
     ResourceRecordKey: string;
-  }>
+  }>,
+  options?: {
+    /** Whether each event carries the optional ResourceRecordUrl. On by default, as it always has been. */
+    readonly recordUrls?: boolean;
+  }
 ): void => {
   for (const e of events) {
-    addEntityEvent(e.ResourceName, e.ResourceRecordKey);
+    addEntityEvent(e.ResourceName, e.ResourceRecordKey, options?.recordUrls ?? true);
   }
 };
 
@@ -257,6 +299,20 @@ export const handleCanaryGet =
   (resource: string) =>
   (req: Request, res: Response): void => {
     const key = extractKey(req.path);
+    recordReads.push(req.originalUrl);
+
+    if (key && recordCheckBehaviors.keyDropsConnection?.includes(key)) {
+      req.socket.destroy();
+      return;
+    }
+
+    const forcedStatus = recordCheckBehaviors.noValidSampleStatus ?? (key ? recordCheckBehaviors.keyStatuses?.[key] : undefined);
+    if (forcedStatus !== undefined) {
+      res.set('OData-Version', '4.01');
+      res.status(forcedStatus).send();
+      return;
+    }
+
     if (!key || !canaryStore.has(key)) {
       res.set('OData-Version', '4.01');
       res.status(404).send();
@@ -274,7 +330,19 @@ export const handleCanaryGet =
 export const handleCanaryQuery =
   (resource: string) =>
   (req: Request, res: Response): void => {
-    let records = [...canaryStore.values()];
+    recordReads.push(req.originalUrl);
+
+    const forcedStatus = recordCheckBehaviors.noValidSampleStatus ?? recordCheckBehaviors.batchStatus;
+    if (forcedStatus !== undefined) {
+      res.set('OData-Version', '4.01');
+      res.status(forcedStatus).send();
+      return;
+    }
+
+    // A collection answer that leaves keys out is a first page: the keys it left out are the next page.
+    const omitted = new Set(recordCheckBehaviors.batchOmitsKeys ?? []);
+    const isNextPage = req.query[NEXT_PAGE_OPTION] !== undefined;
+    let records = [...canaryStore.entries()].filter(([key]) => omitted.has(key) === isNextPage).map(([, record]) => record);
 
     const filter = req.query.$filter as string | undefined;
     if (filter) {
@@ -284,6 +352,7 @@ export const handleCanaryQuery =
     res.set('OData-Version', '4.01');
     res.json({
       '@odata.context': `${baseUrl}/$metadata#${resource}`,
-      value: records
+      value: records,
+      ...(omitted.size > 0 && !isNextPage ? { '@odata.nextLink': `${baseUrl}/${resource}?${NEXT_PAGE_OPTION}=next` } : {})
     });
   };
