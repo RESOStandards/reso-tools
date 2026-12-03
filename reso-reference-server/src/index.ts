@@ -9,7 +9,7 @@ import { loadConfig } from './config.js';
 import type { ServerConfig } from './config.js';
 import type { DataAccessLayer } from './db/data-access.js';
 import type { CompactionRunner } from './db/entity-event-compaction.js';
-import { createEntityEventDal } from './db/entity-event-dal.js';
+import { createEntityEventDal, defaultEventTypes } from './db/entity-event-dal.js';
 import { createSwaggerRouter } from './docs/swagger.js';
 import { generateEdmx } from './metadata/edmx-generator.js';
 import { getFieldsForResource, getKeyFieldForResource, getLookupsForType, isEnumType, loadMetadata } from './metadata/loader.js';
@@ -19,6 +19,16 @@ import { resolveBaseUrl } from './odata/base-url.js';
 import { createODataRouter } from './odata/router.js';
 import { describeProxyFailure, proxyFailureLogLine } from './proxy-failure.js';
 import { MAX_PROXY_REDIRECTS, createProxyPolicy, isRedirect, parseServiceRoots, redirectedMethod } from './proxy-policy.js';
+import { type Subscriptions, createSubscriptions } from './subscriptions/index.js';
+import {
+  ENTITY_EVENT,
+  EVENT_TYPES_FIELD,
+  SUBSCRIPTION_KEY,
+  SUBSCRIPTION_RESOURCE,
+  SUBSCRIPTION_STORED_FIELDS,
+  withEventTypes,
+  withSubscriptionResource
+} from './subscriptions/metadata.js';
 
 /** Options for creating the server app. */
 export interface CreateAppOptions {
@@ -43,6 +53,11 @@ export interface AppInstance {
   readonly allowServiceRoot: (root: string) => void;
   /** Stop allowing a service root, as when the host's connection to it is removed. */
   readonly forgetServiceRoot: (root: string) => void;
+  /**
+   * EntityEvent subscriptions (RCP-49), when `entityEventSubscriptions` is on: the rules, the store, the delivery
+   * queue and the worker, for a host or a test that drives delivery itself.
+   */
+  readonly subscriptions?: Subscriptions;
 }
 
 /** Creates the RESO Reference Server Express app without starting it. */
@@ -61,7 +76,10 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   }
 
   // Load metadata
-  const metadata = await loadMetadata(config.metadataPath);
+  // With subscriptions on, the EntityEvent Resource also has the EventTypes field and its lookup (RCP-49, Section 2.2).
+  const loadedMetadata = await loadMetadata(config.metadataPath);
+  const metadata = config.entityEventSubscriptions ? withEventTypes(loadedMetadata) : loadedMetadata;
+  console.log(`  EntityEvent subscriptions: ${config.entityEventSubscriptions ? 'enabled' : 'disabled'}`);
   console.log(`Loaded RESO metadata v${metadata.version}: ${metadata.fields.length} fields, ${metadata.lookups.length} lookups`);
 
   // Build active resource list — include Lookup in string enum mode, EntityEvent when enabled
@@ -90,6 +108,15 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     console.log(`  Not serving ${resource}: the metadata defines no fields for it.`);
   }
 
+  // Subscriptions need the EntityEvent Resource to be served, with fields in the metadata.
+  const subscriptionsOn = config.entityEventSubscriptions && servedResources.includes(ENTITY_EVENT);
+  // What the database is set up with: the served resources, and the table subscriptions are kept in. That table has
+  // fields no client sees (the owner, the secrets), so it is not built from the served metadata.
+  const schemaSpecs = subscriptionsOn
+    ? [...resourceSpecs, { resourceName: SUBSCRIPTION_RESOURCE, keyField: SUBSCRIPTION_KEY, fields: SUBSCRIPTION_STORED_FIELDS }]
+    : resourceSpecs;
+  const eventTypeOptions = subscriptionsOn ? { eventTypes: defaultEventTypes } : {};
+
   // Create data access layer based on configured backend
   let dal: DataAccessLayer;
   let compactionRunner: CompactionRunner | undefined;
@@ -105,7 +132,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     await client.connect();
     const db = client.db();
 
-    const mongoSpecs = resourceSpecs.map(spec => ({
+    const mongoSpecs = schemaSpecs.map(spec => ({
       resourceName: spec.resourceName,
       keyField: spec.keyField,
       hasResourceRecordKey: spec.fields.some(f => f.fieldName === 'ResourceRecordKey')
@@ -127,7 +154,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       const { createMongoCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createMongoEntityEventWriter(db), {
         baseUrl: config.baseUrl,
-        includeResourceRecordUrl: config.entityEventResourceRecordUrl
+        includeResourceRecordUrl: config.entityEventResourceRecordUrl,
+        ...eventTypeOptions
       });
       compactionRunner = createMongoCompactionRunner(db);
     }
@@ -139,9 +167,14 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
 
     const sqliteDb = createSqliteDb(config.sqliteDbPath);
     if (!config.productionInstance) {
-      const ddl = generateSqliteSchema(resourceSpecs);
+      const ddl = generateSqliteSchema(schemaSpecs);
       for (const stmt of ddl) {
         sqliteDb.exec(stmt);
+      }
+      // A database file from before EventTypes existed has an EntityEvent table without the column: add it.
+      const eventColumns = sqliteDb.pragma('table_info("EntityEvent")') as ReadonlyArray<{ readonly name: string }>;
+      if (subscriptionsOn && eventColumns.length > 0 && !eventColumns.some(column => column.name === EVENT_TYPES_FIELD)) {
+        sqliteDb.exec(`ALTER TABLE "EntityEvent" ADD COLUMN "${EVENT_TYPES_FIELD}" TEXT`);
       }
       console.log(`SQLite schema initialized (${ddl.length} statements).`);
     } else {
@@ -157,7 +190,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       const { createSqliteCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createSqliteEntityEventWriter(sqliteDb), {
         baseUrl: config.baseUrl,
-        includeResourceRecordUrl: config.entityEventResourceRecordUrl
+        includeResourceRecordUrl: config.entityEventResourceRecordUrl,
+        ...eventTypeOptions
       });
       compactionRunner = createSqliteCompactionRunner(sqliteDb);
     }
@@ -170,9 +204,13 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
 
     const pool = createPool(config.databaseUrl);
     if (!config.productionInstance) {
-      const ddl = generateSchema(resourceSpecs);
+      const ddl = generateSchema(schemaSpecs);
       console.log(`Running migrations for ${resourceSpecs.length} resources...`);
-      await runMigrations(pool, ddl);
+      await runMigrations(pool, [
+        ...ddl,
+        // A database from before EventTypes existed has an EntityEvent table without the column: add it.
+        ...(subscriptionsOn ? [`ALTER TABLE "EntityEvent" ADD COLUMN IF NOT EXISTS "${EVENT_TYPES_FIELD}" JSONB`] : [])
+      ]);
       console.log('Database migrations complete.');
     } else {
       console.log('Database migrations skipped (production instance).');
@@ -187,7 +225,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       const { createPostgresCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createPostgresEntityEventWriter(pool), {
         baseUrl: config.baseUrl,
-        includeResourceRecordUrl: config.entityEventResourceRecordUrl
+        includeResourceRecordUrl: config.entityEventResourceRecordUrl,
+        ...eventTypeOptions
       });
       compactionRunner = createPostgresCompactionRunner(pool);
     }
@@ -213,10 +252,14 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   const authConfig = loadAuthConfig();
 
   // Generate EDMX metadata
-  const edmxXml = generateEdmx(metadata, servedResources, config.enumMode);
+  // With subscriptions on, $metadata, the OpenAPI document and the service document also describe the
+  // EntityEventSubscription Resource, by the fields a client sees.
+  const describedMetadata = subscriptionsOn ? withSubscriptionResource(metadata, 'served') : metadata;
+  const describedResources = subscriptionsOn ? [...servedResources, SUBSCRIPTION_RESOURCE] : servedResources;
+  const edmxXml = generateEdmx(describedMetadata, describedResources, config.enumMode);
 
   // Generate OpenAPI spec
-  const openApiSpec = generateOpenApiSpec(metadata, servedResources, config.baseUrl);
+  const openApiSpec = generateOpenApiSpec(describedMetadata, describedResources, config.baseUrl);
 
   // Build Express app
   const app = express();
@@ -258,7 +301,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     }
     res.json({
       '@odata.context': `${resolveBaseUrl(req, config.baseUrlOverride)}/$metadata`,
-      value: servedResources.map(name => ({
+      value: describedResources.map(name => ({
         name,
         kind: 'EntitySet',
         url: name
@@ -285,6 +328,32 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       }
       next();
     });
+  }
+
+  // EntityEvent subscriptions (RCP-49): their own routes, ahead of the generic ones, because their rules are not the
+  // generic create, update and delete. The generic router never registers the resource.
+  const eventFields = getFieldsForResource(metadata, ENTITY_EVENT);
+  const subscriptions = subscriptionsOn
+    ? await createSubscriptions({
+        dal,
+        eventContext: {
+          resource: ENTITY_EVENT,
+          keyField: getKeyFieldForResource(ENTITY_EVENT),
+          fields: eventFields,
+          navigationBindings: []
+        },
+        settings: config.subscriptions,
+        auth: authConfig,
+        baseUrlOverride: config.baseUrlOverride,
+        metadataVersion: metadata.version
+      })
+    : undefined;
+  if (subscriptions) {
+    if (config.subscriptions.testCallbackOrigins.length > 0) {
+      console.warn(`  WARNING: test-only callback origins are allowed: ${config.subscriptions.testCallbackOrigins.join(', ')}`);
+    }
+    app.use(subscriptions.router);
+    if (config.subscriptions.runWorker) subscriptions.start();
   }
 
   // OData CRUD + collection routes (using DAL instead of direct pool access)
@@ -477,6 +546,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
 
   const cleanup = (): void => {
     if (compactionTimer) clearInterval(compactionTimer);
+    subscriptions?.stop();
     cleanupFn();
   };
 
@@ -484,6 +554,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     app,
     dal,
     cleanup,
+    ...(subscriptions && { subscriptions }),
     allowServiceRoot: root => proxyPolicy.allow(root),
     forgetServiceRoot: root => proxyPolicy.forget(root)
   };

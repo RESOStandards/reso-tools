@@ -57,7 +57,96 @@ export interface ServerConfig {
    * compatibility only; it is logged as a warning at every start, and link-local and metadata addresses stay refused.
    */
   readonly allowAnyServiceRoot: boolean;
+  /**
+   * `ENTITY_EVENT_SUBSCRIPTIONS=true`: serve the `EventTypes` field of the EntityEvent Resource and the
+   * EntityEventSubscription Resource (RCP-49). Needs `ENTITY_EVENT=true`.
+   */
+  readonly entityEventSubscriptions: boolean;
+  /** Settings of push delivery for subscriptions. Read only when {@link entityEventSubscriptions} is on. */
+  readonly subscriptions: SubscriptionSettings;
 }
+
+/** Push delivery settings for EntityEvent subscriptions (RCP-49). */
+export interface SubscriptionSettings {
+  /** `SUBSCRIPTION_QUEUE`: `local` (in memory, the default) or `sqs`. */
+  readonly queue: 'local' | 'sqs';
+  /** `SQS_ENDPOINT`: the endpoint of a local SQS-compatible container. With it set, no AWS configuration is read. */
+  readonly sqsEndpoint?: string;
+  /** `SQS_REGION`. */
+  readonly sqsRegion: string;
+  /** `SQS_QUEUE_URL`: the FIFO delivery queue. */
+  readonly sqsQueueUrl?: string;
+  /** `SQS_DEAD_LETTER_QUEUE_URL`: the FIFO queue that messages given up on are written to. */
+  readonly sqsDeadLetterQueueUrl?: string;
+  /** `SUBSCRIPTION_WORKER=false` leaves delivery to a caller that drives the worker itself, as tests do. */
+  readonly runWorker: boolean;
+  /** `SUBSCRIPTION_MAX_ATTEMPTS`: attempts before a message is given up on and its subscription stopped. */
+  readonly maxAttempts: number;
+  /** `SUBSCRIPTION_RETRY_BASE_SECONDS`: the delay before the second attempt; it doubles after that. */
+  readonly retryBaseSeconds: number;
+  /** `SUBSCRIPTION_RETRY_MAX_SECONDS`: the longest delay between attempts. */
+  readonly retryMaxSeconds: number;
+  /** `SUBSCRIPTION_REQUEST_TIMEOUT_MS`: how long an endpoint is given to answer. */
+  readonly requestTimeoutMs: number;
+  /** `SUBSCRIPTION_BATCH_SIZE`: events per message. */
+  readonly batchSize: number;
+  /** `SUBSCRIPTION_SECRET_OVERLAP_SECONDS`: how long deliveries carry both signatures after a secret is replaced. */
+  readonly secretOverlapSeconds: number;
+  /**
+   * `SUBSCRIPTION_CALLBACK_CREDENTIALS`: a JSON object of credentials established with this server outside the
+   * resource, as `{ "<CallbackCredentialId>": "<bearer token>" }`.
+   */
+  readonly callbackCredentials: Readonly<Record<string, string>>;
+  /**
+   * `SUBSCRIPTION_TEST_CALLBACK_ORIGINS`, comma-separated. TEST ONLY: origins (for example `http://127.0.0.1:9000`)
+   * the server will deliver to although they are not `https` or not globally reachable, so a test can run a receiver
+   * on this machine. Refused on a production instance.
+   */
+  readonly testCallbackOrigins: ReadonlyArray<string>;
+}
+
+const commaList = (raw: string | undefined): ReadonlyArray<string> =>
+  (raw ?? '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(item => item.length > 0);
+
+/** `SUBSCRIPTION_CALLBACK_CREDENTIALS` as a map. A value that is not a JSON object of strings is a mistake. */
+const parseCredentials = (raw: string | undefined): Readonly<Record<string, string>> => {
+  if (raw === undefined || raw.trim() === '') return {};
+  const parsed: unknown = JSON.parse(raw);
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    Array.isArray(parsed) ||
+    Object.values(parsed).some(value => typeof value !== 'string')
+  ) {
+    throw new Error('SUBSCRIPTION_CALLBACK_CREDENTIALS must be a JSON object whose values are strings.');
+  }
+  return parsed as Readonly<Record<string, string>>;
+};
+
+/** The subscription settings from the environment. */
+const loadSubscriptionSettings = (): SubscriptionSettings => {
+  const queue = process.env.SUBSCRIPTION_QUEUE ?? 'local';
+  if (queue !== 'local' && queue !== 'sqs') throw new Error(`Invalid SUBSCRIPTION_QUEUE: ${queue}. Must be "local" or "sqs".`);
+  return {
+    queue,
+    ...(process.env.SQS_ENDPOINT !== undefined && { sqsEndpoint: process.env.SQS_ENDPOINT }),
+    sqsRegion: process.env.SQS_REGION ?? 'us-east-1',
+    ...(process.env.SQS_QUEUE_URL !== undefined && { sqsQueueUrl: process.env.SQS_QUEUE_URL }),
+    ...(process.env.SQS_DEAD_LETTER_QUEUE_URL !== undefined && { sqsDeadLetterQueueUrl: process.env.SQS_DEAD_LETTER_QUEUE_URL }),
+    runWorker: process.env.SUBSCRIPTION_WORKER !== 'false',
+    maxAttempts: Number(process.env.SUBSCRIPTION_MAX_ATTEMPTS ?? 10),
+    retryBaseSeconds: Number(process.env.SUBSCRIPTION_RETRY_BASE_SECONDS ?? 5),
+    retryMaxSeconds: Number(process.env.SUBSCRIPTION_RETRY_MAX_SECONDS ?? 12 * 60 * 60),
+    requestTimeoutMs: Number(process.env.SUBSCRIPTION_REQUEST_TIMEOUT_MS ?? 15000),
+    batchSize: Number(process.env.SUBSCRIPTION_BATCH_SIZE ?? 25),
+    secretOverlapSeconds: Number(process.env.SUBSCRIPTION_SECRET_OVERLAP_SECONDS ?? 24 * 60 * 60),
+    callbackCredentials: parseCredentials(process.env.SUBSCRIPTION_CALLBACK_CREDENTIALS),
+    testCallbackOrigins: commaList(process.env.SUBSCRIPTION_TEST_CALLBACK_ORIGINS)
+  };
+};
 
 /** `RESOURCES` as a list. Unset means the default; set but naming nothing is a mistake, not "serve nothing". */
 const parseResources = (raw: string | undefined): ReadonlyArray<string> | undefined => {
@@ -103,9 +192,23 @@ export const loadConfig = (overrides?: Partial<ServerConfig>): ServerConfig => {
       .map(root => root.trim())
       .filter(root => root.length > 0);
   const allowAnyServiceRoot = overrides?.allowAnyServiceRoot ?? process.env.ALLOW_ANY_SERVICE_ROOT === 'true';
+  const entityEventSubscriptions = overrides?.entityEventSubscriptions ?? process.env.ENTITY_EVENT_SUBSCRIPTIONS === 'true';
+  const subscriptions = overrides?.subscriptions ?? loadSubscriptionSettings();
 
   if (dbBackend !== 'postgres' && dbBackend !== 'mongodb' && dbBackend !== 'sqlite') {
     throw new Error(`Invalid DB_BACKEND: ${dbBackend}. Must be "postgres", "mongodb", or "sqlite".`);
+  }
+
+  if (entityEventSubscriptions && !entityEvent) {
+    throw new Error(
+      'ENTITY_EVENT_SUBSCRIPTIONS=true needs ENTITY_EVENT=true: a subscription is a subscription to the EntityEvent Resource.'
+    );
+  }
+  if (entityEventSubscriptions && productionInstance && subscriptions.testCallbackOrigins.length > 0) {
+    throw new Error('SUBSCRIPTION_TEST_CALLBACK_ORIGINS is for tests and is refused on a production instance.');
+  }
+  if (entityEventSubscriptions && subscriptions.queue === 'sqs' && (!subscriptions.sqsQueueUrl || !subscriptions.sqsDeadLetterQueueUrl)) {
+    throw new Error('SUBSCRIPTION_QUEUE=sqs needs SQS_QUEUE_URL and SQS_DEAD_LETTER_QUEUE_URL.');
   }
 
   if (enumMode !== 'string' && enumMode !== 'enum-type') {
@@ -130,6 +233,8 @@ export const loadConfig = (overrides?: Partial<ServerConfig>): ServerConfig => {
     readOnly,
     productionInstance,
     allowedServiceRoots,
-    allowAnyServiceRoot
+    allowAnyServiceRoot,
+    entityEventSubscriptions,
+    subscriptions
   };
 };

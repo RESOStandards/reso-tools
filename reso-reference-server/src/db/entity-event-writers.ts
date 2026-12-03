@@ -11,6 +11,22 @@ import type { Db, Document } from 'mongodb';
 import type pg from 'pg';
 import type { EntityEventWriter } from './entity-event-dal.js';
 
+/**
+ * The columns an event is written with. Only those that have a value are named, so a database set up before the
+ * `EventTypes` column existed keeps working as long as the server does not serve the field.
+ */
+const eventColumns = (
+  resourceName: string,
+  resourceRecordKey: string,
+  resourceRecordUrl: string | undefined,
+  eventTypes: ReadonlyArray<string> | undefined
+): ReadonlyArray<readonly [string, string]> => [
+  ['ResourceName', resourceName],
+  ['ResourceRecordKey', resourceRecordKey],
+  ...(resourceRecordUrl !== undefined ? [['ResourceRecordUrl', resourceRecordUrl] as const] : []),
+  ...(eventTypes !== undefined ? [['EventTypes', JSON.stringify(eventTypes)] as const] : [])
+];
+
 // ---------------------------------------------------------------------------
 // PostgreSQL
 // ---------------------------------------------------------------------------
@@ -22,18 +38,19 @@ import type { EntityEventWriter } from './entity-event-dal.js';
  * the database assigns the next sequence number atomically.
  */
 export const createPostgresEntityEventWriter = (pool: pg.Pool): EntityEventWriter => ({
-  writeEvent: async (resourceName: string, resourceRecordKey: string, resourceRecordUrl?: string): Promise<void> => {
-    const columns = ['"ResourceName"', '"ResourceRecordKey"'];
-    const placeholders = ['$1', '$2'];
-    const values: unknown[] = [resourceName, resourceRecordKey];
-
-    if (resourceRecordUrl !== undefined) {
-      columns.push('"ResourceRecordUrl"');
-      placeholders.push('$3');
-      values.push(resourceRecordUrl);
-    }
-
-    await pool.query(`INSERT INTO "EntityEvent" (${columns.join(', ')}) VALUES (${placeholders.join(', ')})`, values);
+  writeEvent: async (
+    resourceName: string,
+    resourceRecordKey: string,
+    resourceRecordUrl?: string,
+    eventTypes?: ReadonlyArray<string>
+  ): Promise<void> => {
+    const entries = eventColumns(resourceName, resourceRecordKey, resourceRecordUrl, eventTypes);
+    const columns = entries.map(([name]) => `"${name}"`).join(', ');
+    const placeholders = entries.map((_, index) => `$${index + 1}`).join(', ');
+    await pool.query(
+      `INSERT INTO "EntityEvent" (${columns}) VALUES (${placeholders})`,
+      entries.map(([, value]) => value)
+    );
   }
 });
 
@@ -48,16 +65,16 @@ export const createPostgresEntityEventWriter = (pool: pg.Pool): EntityEventWrite
  * the database assigns the next sequence number.
  */
 export const createSqliteEntityEventWriter = (db: Database.Database): EntityEventWriter => ({
-  writeEvent: async (resourceName: string, resourceRecordKey: string, resourceRecordUrl?: string): Promise<void> => {
-    if (resourceRecordUrl !== undefined) {
-      db.prepare('INSERT INTO "EntityEvent" ("ResourceName", "ResourceRecordKey", "ResourceRecordUrl") VALUES (?, ?, ?)').run(
-        resourceName,
-        resourceRecordKey,
-        resourceRecordUrl
-      );
-    } else {
-      db.prepare('INSERT INTO "EntityEvent" ("ResourceName", "ResourceRecordKey") VALUES (?, ?)').run(resourceName, resourceRecordKey);
-    }
+  writeEvent: async (
+    resourceName: string,
+    resourceRecordKey: string,
+    resourceRecordUrl?: string,
+    eventTypes?: ReadonlyArray<string>
+  ): Promise<void> => {
+    const entries = eventColumns(resourceName, resourceRecordKey, resourceRecordUrl, eventTypes);
+    const columns = entries.map(([name]) => `"${name}"`).join(', ');
+    const placeholders = entries.map(() => '?').join(', ');
+    db.prepare(`INSERT INTO "EntityEvent" (${columns}) VALUES (${placeholders})`).run(...entries.map(([, value]) => value));
   }
 });
 
@@ -72,7 +89,12 @@ export const createSqliteEntityEventWriter = (db: Database.Database): EntityEven
  * monotonically increasing EntityEventSequence values.
  */
 export const createMongoEntityEventWriter = (db: Db): EntityEventWriter => ({
-  writeEvent: async (resourceName: string, resourceRecordKey: string, resourceRecordUrl?: string): Promise<void> => {
+  writeEvent: async (
+    resourceName: string,
+    resourceRecordKey: string,
+    resourceRecordUrl?: string,
+    eventTypes?: ReadonlyArray<string>
+  ): Promise<void> => {
     // Atomically increment and retrieve the next sequence number
     const counterResult = await db
       .collection('counters')
@@ -88,6 +110,10 @@ export const createMongoEntityEventWriter = (db: Db): EntityEventWriter => ({
 
     if (resourceRecordUrl !== undefined) {
       doc.ResourceRecordUrl = resourceRecordUrl;
+    }
+
+    if (eventTypes !== undefined) {
+      doc.EventTypes = [...eventTypes];
     }
 
     await db.collection('EntityEvent').insertOne(doc);
