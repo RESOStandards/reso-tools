@@ -1,7 +1,7 @@
 {
   "name": "@reso-standards/reso-reference-server",
   "version": "0.9.0",
-  "description": "RESO Reference OData Server \u2013 metadata-driven CRUD server for RESO Data Dictionary resources",
+  "description": "RESO Reference OData Server – metadata-driven CRUD server for RESO Data Dictionary resources",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -37,6 +37,7 @@
     "node": ">=22.0.0"
   },
   "dependencies": {
+    "@aws-sdk/client-sqs": "3.1170.0",
     "@reso-standards/odata-expression-parser": "^0.2.0",
     "@reso-standards/reso-common": "^0.4.0",
     "@reso-standards/reso-validation": "^0.1.0",
