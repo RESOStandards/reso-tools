@@ -117,7 +117,7 @@ docker compose --profile seed up seed   # or: --profile mongodb --profile seed-m
 ```
 reso-reference-server/
 ├── src/             # Node/Express/TypeScript OData server source
-├── tests/           # Vitest test suite (568 tests)
+├── tests/           # Vitest test suite (620 tests)
 ├── compliance/      # RESO compliance test infrastructure (Docker)
 ├── docker-compose.yml
 └── CLAUDE.md        # Coding conventions
@@ -201,17 +201,22 @@ is not ratified, and this implementation follows its draft; it is off by default
 
 What it adds:
 
-- **`EventTypes` in the EntityEvent Resource**, a string collection with the `EntityEventTypes` lookup (Canceled, Delete
-  Compliance, Delete Fraud), and `$filter` on it: `EventTypes/any(EventType: EventType eq 'Canceled')`. The server gives
-  an event the type Canceled when the request set a status field to Canceled, and no type otherwise.
+- **`EventTypes` in the EntityEvent Resource**, a string collection with the `EntityEventTypes` lookup, and `$filter`
+  on it: `EventTypes/any(EventType: EventType eq 'Canceled')`. In this first phase the server assigns one type: an
+  event is Canceled when the request set a status field to Canceled, and has no type otherwise. That rule is this
+  server's own. Delete Compliance and Delete Fraud are in the lookup and are not assigned yet: that is phase 2.
 - **The EntityEventSubscription Resource**: `POST`, `GET`, `PATCH` and `DELETE` with the Add/Edit responses. `ActiveYN`
   starts and stops a subscription. A subscription is visible only to the client whose token created it.
+- **ETags and `If-Match`** on these routes: the ETag is the subscription's version, the same in every response for
+  the same state. A `PATCH` or `DELETE` whose `If-Match` names an earlier version is answered `412`. The server moves
+  a started subscription's position as it delivers, which changes the ETag; a client that gets `412` reads again.
 - **Pull**: `GET /EntityEventSubscription('key')/EntityEvents` returns the events after the subscription's position that
   match its filter. Reading does not move the position; `PATCH` `EntityEventSequence` does.
 - **Push**: a subscription with a `CallbackUrl` is delivered as signed `POST` requests, in order, one message at a time.
   Requests are signed with HMAC-SHA256 as the [Standard Webhooks](https://www.standardwebhooks.com/) specification
-  defines (`webhook-id`, `webhook-timestamp`, `webhook-signature`). The secret is returned once, when it is created.
-  Before the first delivery the endpoint has to answer a `webhook-challenge`.
+  defines (`webhook-id`, `webhook-timestamp`, `webhook-signature`). A delivery is authenticated by that signature
+  alone: no `Authorization` header is sent. The secret is returned once, when it is created. Before the first
+  delivery the endpoint has to answer a `webhook-challenge`.
 - **Retries**: a failed delivery is sent again later, never before a `Retry-After` the endpoint gave. After
   `SUBSCRIPTION_MAX_ATTEMPTS`, or a `410`, the message goes to the dead-letter queue and the subscription is stopped with
   its position where delivery last succeeded.
@@ -219,16 +224,44 @@ What it adds:
 A `CallbackUrl` has to be `https` and globally reachable: loopback, private, link-local and other special-purpose
 addresses are refused, when the subscription is saved and again at every delivery, and redirects are not followed.
 
+### What the Server Needs Before It Accepts a Subscription
+
+- **Authorization.** A subscription belongs to the client whose token created it, so the server refuses to start with
+  subscriptions on unless `AUTH_REQUIRED=true`. A development or test server can set `SUBSCRIPTION_DEVELOPMENT=true`
+  instead; every caller without a token is then one shared client. That setting is refused on a production instance.
+- **A key for signing secrets.** A signing secret is stored encrypted (AES-256-GCM), never as it is. The key is
+  `SUBSCRIPTION_SECRET_KEY`, the base64 encoding of 32 random bytes (`openssl rand -base64 32`). Without it the server
+  accepts no subscription with a `CallbackUrl`; subscriptions that are read still work. Each stored secret carries the
+  id of the key that encrypted it, so a key can be replaced: set the new key, and list the old one in
+  `SUBSCRIPTION_SECRET_PREVIOUS_KEYS` under its id until no secret names it. A secret that cannot be opened (stored
+  before encryption, or by a key the server no longer has) is never used: its subscription cannot be started, a
+  started one is stopped, and the consumer asks for a new secret with `PATCH` `{"SigningSecret": null}`.
+  A host that embeds this server can pass its own key provider, for example envelope encryption with a key
+  management service (`createKmsKeyProvider`), in place of the key from the settings.
+
 | Setting | Effect |
 |---------|--------|
+| `SUBSCRIPTION_SECRET_KEY`, `SUBSCRIPTION_SECRET_KEY_ID`, `SUBSCRIPTION_SECRET_PREVIOUS_KEYS` | The key that encrypts signing secrets, the id stored with what it encrypts (a digest of the key when not given) and earlier keys as a JSON object of id to key. |
 | `SUBSCRIPTION_QUEUE` | `local` (in memory, the default) or `sqs`. |
 | `SQS_ENDPOINT`, `SQS_REGION`, `SQS_QUEUE_URL`, `SQS_DEAD_LETTER_QUEUE_URL` | The FIFO delivery queue and the FIFO dead-letter queue for `sqs`. With `SQS_ENDPOINT` set, the server uses placeholder credentials and reads no AWS configuration. |
 | `SUBSCRIPTION_MAX_ATTEMPTS` (10), `SUBSCRIPTION_RETRY_BASE_SECONDS` (5), `SUBSCRIPTION_RETRY_MAX_SECONDS` (43200) | The retry schedule: the delay doubles from the base up to the maximum. |
-| `SUBSCRIPTION_REQUEST_TIMEOUT_MS` (15000), `SUBSCRIPTION_BATCH_SIZE` (25) | How long an endpoint has to answer, and events per message. |
+| `SUBSCRIPTION_REQUEST_TIMEOUT_MS` (15000), `SUBSCRIPTION_BATCH_SIZE` (25), `SUBSCRIPTION_POLL_SECONDS` (2) | How long an endpoint has to answer, events per message and the long poll of the delivery loop. |
 | `SUBSCRIPTION_SECRET_OVERLAP_SECONDS` (86400) | How long deliveries carry two signatures after a secret is replaced. |
-| `SUBSCRIPTION_CALLBACK_CREDENTIALS` | JSON object of credentials a consumer established outside the resource, as `{"<CallbackCredentialId>": "<bearer token>"}`. |
-| `SUBSCRIPTION_TEST_CALLBACK_ORIGINS` | Test only: origins such as `http://127.0.0.1:9000` that are accepted although they are not `https` or not globally reachable. Refused on a production instance. |
+| `SUBSCRIPTION_DEVELOPMENT=true` | A development or test server: subscriptions may run without required authorization, and test-only callback origins may be set. Refused on a production instance. |
+| `SUBSCRIPTION_TEST_CALLBACK_ORIGINS` | Test only, with `SUBSCRIPTION_DEVELOPMENT=true`: loopback origins such as `http://127.0.0.1:9000` that are accepted although they are not `https` and not globally reachable. Anything but a loopback origin is refused. |
 | `SUBSCRIPTION_WORKER=false` | Do not run the delivery loop in this process. |
+
+### The Two Queues
+
+The delivery loop has no timer of its own. It waits on the queue, and a retry is a message whose visibility timeout
+has not ended yet.
+
+- **`sqs`** is the queue for a deployment: its long poll ends by itself, so a retry goes out when it is due.
+- **`local`** is in memory, for development and tests, and has no timer either. It hands a waiting message out at the
+  first receive after its time has come, and a receive that is waiting is ended by a new event, a change to a
+  subscription or another message, not by the clock. On a server where nothing else happens, a retry waits until
+  something does. Its messages do not survive a restart; nothing is lost with them, because every message is built
+  again from the subscription's position.
 
 The queue for local use is ElasticMQ, an SQS-compatible container, in the `subscriptions` profile of
 `docker-compose.yml`. It runs on this machine and involves no AWS account:
@@ -240,8 +273,21 @@ ENTITY_EVENT=true ENTITY_EVENT_SUBSCRIPTIONS=true SUBSCRIPTION_QUEUE=sqs docker 
 SQS_ENDPOINT=http://localhost:9324 npx vitest run tests/subscription-sqs.integration.test.ts
 ```
 
-Signing secrets are stored in the server's database as they are, because a signature has to be computed from them. A
-deployment that holds real secrets encrypts them at rest.
+One server process delivers. The guarantee that a consumer's change and a delivery's result do not overwrite each
+other is kept within the process; several processes on one database would need it from the database.
+
+### Dependency Added for Subscriptions
+
+`@aws-sdk/client-sqs`, pinned to 3.1170.0 (published 2026-11-16), used only when `SUBSCRIPTION_QUEUE=sqs` and loaded
+only then.
+
+| Checked | Result, on 2026-12-03 |
+|---------|--------|
+| Known vulnerabilities | None reported by `npm audit` for it or for any package it brings in. |
+| License | Apache-2.0. Of the 25 packages added: 23 Apache-2.0, 1 MIT, 1 0BSD. |
+| Use | 21,259,344 downloads in the week of 2026-11-26 to 2026-12-02. |
+| Maintenance | Published by AWS; the newest release, 3.1184.0, is dated 2026-12-02, and releases come every few days. The pin is deliberately not the newest. |
+| Transitive dependencies | 25 packages in all, none with an install script, none native. |
 
 ## The Outbound Proxy
 
@@ -383,7 +429,7 @@ git clone https://github.com/RESOStandards/reso-tools.git
 cd reso-tools/reso-reference-server
 npm install    # preinstall builds sibling deps if their dist/ is missing
 npm run build
-npm test       # 568 tests
+npm test       # 620 tests
 npm run dev    # tsc --watch
 npm start      # node dist/index.js
 ```
