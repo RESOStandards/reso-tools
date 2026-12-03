@@ -17,6 +17,13 @@ services:
       # BASE_URL: http://server:8080  # unset -> server derives base from request Host (see reso-reference-server base-url.ts); set only to pin a public URL a proxy/CDN hides
       ENUM_MODE: string
       ENTITY_EVENT: ${ENTITY_EVENT:-false}
+      # EntityEvent subscriptions (RCP-49). Off unless asked for; the queue is in memory unless SUBSCRIPTION_QUEUE=sqs,
+      # which uses the local ElasticMQ container below (profile "subscriptions"), never an AWS account.
+      ENTITY_EVENT_SUBSCRIPTIONS: ${ENTITY_EVENT_SUBSCRIPTIONS:-false}
+      SUBSCRIPTION_QUEUE: ${SUBSCRIPTION_QUEUE:-local}
+      SQS_ENDPOINT: http://elasticmq:9324
+      SQS_QUEUE_URL: http://elasticmq:9324/000000000000/subscription-deliveries.fifo
+      SQS_DEAD_LETTER_QUEUE_URL: http://elasticmq:9324/000000000000/subscription-dead-letters.fifo
     depends_on:
       db:
         condition: service_healthy
@@ -67,6 +74,22 @@ services:
         condition: service_healthy
     profiles:
       - seed
+
+  # ---------------------------------------------------------------------------
+  # Local SQS-compatible queue for EntityEvent subscription deliveries (RCP-49)
+  # Usage: ENTITY_EVENT=true ENTITY_EVENT_SUBSCRIPTIONS=true SUBSCRIPTION_QUEUE=sqs \
+  #          docker compose --profile subscriptions up -d
+  # ElasticMQ speaks the SQS protocol on this machine. No AWS account or credentials are involved.
+  # The queues (a FIFO delivery queue and a FIFO dead-letter queue) are defined in elasticmq.conf.
+  # ---------------------------------------------------------------------------
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.7.1
+    ports:
+      - "127.0.0.1:9324:9324"
+    volumes:
+      - ./elasticmq.conf:/opt/elasticmq.conf:ro
+    profiles:
+      - subscriptions
 
   # ---------------------------------------------------------------------------
   # MongoDB backend (alternative)

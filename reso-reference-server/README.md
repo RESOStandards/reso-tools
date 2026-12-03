@@ -117,7 +117,7 @@ docker compose --profile seed up seed   # or: --profile mongodb --profile seed-m
 ```
 reso-reference-server/
 ├── src/             # Node/Express/TypeScript OData server source
-├── tests/           # Vitest test suite (377 tests)
+├── tests/           # Vitest test suite (568 tests)
 ├── compliance/      # RESO compliance test infrastructure (Docker)
 ├── docker-compose.yml
 └── CLAUDE.md        # Coding conventions
@@ -192,6 +192,56 @@ Three settings let a deployment serve a chosen set of resources and nothing else
 
 `READ_ONLY` is separate from `PRODUCTION_INSTANCE`, so a production instance can accept changes later. Without these
 settings the server behaves as before: a self-contained reference server that sets up its own database.
+
+## EntityEvent Subscriptions (RCP-49, In Progress)
+
+`ENTITY_EVENT_SUBSCRIPTIONS=true`, with `ENTITY_EVENT=true`, turns on a draft implementation of the
+[EntityEvent Subscriptions and Filtering proposal](https://github.com/RESOStandards/transport/issues/142). The proposal
+is not ratified, and this implementation follows its draft; it is off by default.
+
+What it adds:
+
+- **`EventTypes` in the EntityEvent Resource**, a string collection with the `EntityEventTypes` lookup (Canceled, Delete
+  Compliance, Delete Fraud), and `$filter` on it: `EventTypes/any(EventType: EventType eq 'Canceled')`. The server gives
+  an event the type Canceled when the request set a status field to Canceled, and no type otherwise.
+- **The EntityEventSubscription Resource**: `POST`, `GET`, `PATCH` and `DELETE` with the Add/Edit responses. `ActiveYN`
+  starts and stops a subscription. A subscription is visible only to the client whose token created it.
+- **Pull**: `GET /EntityEventSubscription('key')/EntityEvents` returns the events after the subscription's position that
+  match its filter. Reading does not move the position; `PATCH` `EntityEventSequence` does.
+- **Push**: a subscription with a `CallbackUrl` is delivered as signed `POST` requests, in order, one message at a time.
+  Requests are signed with HMAC-SHA256 as the [Standard Webhooks](https://www.standardwebhooks.com/) specification
+  defines (`webhook-id`, `webhook-timestamp`, `webhook-signature`). The secret is returned once, when it is created.
+  Before the first delivery the endpoint has to answer a `webhook-challenge`.
+- **Retries**: a failed delivery is sent again later, never before a `Retry-After` the endpoint gave. After
+  `SUBSCRIPTION_MAX_ATTEMPTS`, or a `410`, the message goes to the dead-letter queue and the subscription is stopped with
+  its position where delivery last succeeded.
+
+A `CallbackUrl` has to be `https` and globally reachable: loopback, private, link-local and other special-purpose
+addresses are refused, when the subscription is saved and again at every delivery, and redirects are not followed.
+
+| Setting | Effect |
+|---------|--------|
+| `SUBSCRIPTION_QUEUE` | `local` (in memory, the default) or `sqs`. |
+| `SQS_ENDPOINT`, `SQS_REGION`, `SQS_QUEUE_URL`, `SQS_DEAD_LETTER_QUEUE_URL` | The FIFO delivery queue and the FIFO dead-letter queue for `sqs`. With `SQS_ENDPOINT` set, the server uses placeholder credentials and reads no AWS configuration. |
+| `SUBSCRIPTION_MAX_ATTEMPTS` (10), `SUBSCRIPTION_RETRY_BASE_SECONDS` (5), `SUBSCRIPTION_RETRY_MAX_SECONDS` (43200) | The retry schedule: the delay doubles from the base up to the maximum. |
+| `SUBSCRIPTION_REQUEST_TIMEOUT_MS` (15000), `SUBSCRIPTION_BATCH_SIZE` (25) | How long an endpoint has to answer, and events per message. |
+| `SUBSCRIPTION_SECRET_OVERLAP_SECONDS` (86400) | How long deliveries carry two signatures after a secret is replaced. |
+| `SUBSCRIPTION_CALLBACK_CREDENTIALS` | JSON object of credentials a consumer established outside the resource, as `{"<CallbackCredentialId>": "<bearer token>"}`. |
+| `SUBSCRIPTION_TEST_CALLBACK_ORIGINS` | Test only: origins such as `http://127.0.0.1:9000` that are accepted although they are not `https` or not globally reachable. Refused on a production instance. |
+| `SUBSCRIPTION_WORKER=false` | Do not run the delivery loop in this process. |
+
+The queue for local use is ElasticMQ, an SQS-compatible container, in the `subscriptions` profile of
+`docker-compose.yml`. It runs on this machine and involves no AWS account:
+
+```bash
+ENTITY_EVENT=true ENTITY_EVENT_SUBSCRIPTIONS=true SUBSCRIPTION_QUEUE=sqs docker compose --profile subscriptions up -d
+
+# The queue tests against the container (skipped unless SQS_ENDPOINT is set)
+SQS_ENDPOINT=http://localhost:9324 npx vitest run tests/subscription-sqs.integration.test.ts
+```
+
+Signing secrets are stored in the server's database as they are, because a signature has to be computed from them. A
+deployment that holds real secrets encrypts them at rest.
 
 ## The Outbound Proxy
 
@@ -333,7 +383,7 @@ git clone https://github.com/RESOStandards/reso-tools.git
 cd reso-tools/reso-reference-server
 npm install    # preinstall builds sibling deps if their dist/ is missing
 npm run build
-npm test       # 377 tests
+npm test       # 568 tests
 npm run dev    # tsc --watch
 npm start      # node dist/index.js
 ```
