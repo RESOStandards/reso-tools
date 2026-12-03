@@ -177,6 +177,22 @@ describe('the address is checked again at every delivery', () => {
     expect(response.headers['retry-after']).toBe('60');
   });
 
+  it('connects to the address that passed the check, whatever the name would resolve to', async () => {
+    // "receiver.invalid" resolves nowhere in DNS. The request reaches the receiver only because the connection is
+    // made to the address the check was given, and the Host header is still the name in the URL.
+    const hosts: Array<string | undefined> = [];
+    const receiver = await listen((req, res) => {
+      hosts.push(req.headers.host);
+      res.writeHead(200).end();
+    });
+    const port = new URL(receiver.origin).port;
+    const named = `http://receiver.invalid:${port}`;
+    const response = await createPoster(policy(resolvesTo('127.0.0.1'), [named]))(request(`${named}/feeds`));
+    expect(response.status).toBe(200);
+    expect(receiver.hits()).toBe(1);
+    expect(hosts).toEqual([`receiver.invalid:${port}`]);
+  });
+
   it('does not follow a redirect: the 3xx is the answer, and the second URL receives nothing', async () => {
     const second = await listen((_req, res) => res.writeHead(200).end());
     const first = await listen((_req, res) => res.writeHead(307, { Location: `${second.origin}/elsewhere` }).end());

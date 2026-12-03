@@ -49,6 +49,8 @@ export interface EntityEventConfig {
   readonly includeResourceRecordUrl: boolean;
   /** When set, the server serves `EventTypes` and every event is written with the types this returns. */
   readonly eventTypes?: EventTypeClassifier;
+  /** Called after an event is written, so whoever delivers events can look for it without polling on a timer. */
+  readonly onEvent?: () => void;
 }
 
 /**
@@ -77,11 +79,9 @@ export const createEntityEventDal = (inner: DataAccessLayer, writer: EntityEvent
     changes: Readonly<Record<string, unknown>>
   ): Promise<void> => {
     const url = config.includeResourceRecordUrl ? buildResourceRecordUrl(config.baseUrl, resourceName, key) : undefined;
-    if (config.eventTypes === undefined) {
-      await writer.writeEvent(resourceName, key, url);
-      return;
-    }
-    await writer.writeEvent(resourceName, key, url, config.eventTypes({ action, resourceName, changes }));
+    if (config.eventTypes === undefined) await writer.writeEvent(resourceName, key, url);
+    else await writer.writeEvent(resourceName, key, url, config.eventTypes({ action, resourceName, changes }));
+    config.onEvent?.();
   };
 
   return {

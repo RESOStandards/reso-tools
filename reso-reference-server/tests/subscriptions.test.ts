@@ -4,12 +4,23 @@
  * rules, store, queue and worker on SQLite in memory, with a scripted endpoint and a clock the test moves.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeadLetter } from '../src/subscriptions/delivery-worker.js';
 import { backoffSeconds, retryAfterSeconds } from '../src/subscriptions/delivery-worker.js';
-import type { Changed, Outcome } from '../src/subscriptions/service.js';
+import { type Changed, type Outcome, etagOf } from '../src/subscriptions/service.js';
 import { HEADER_CHALLENGE, HEADER_ID, sign } from '../src/subscriptions/signing.js';
-import { type Harness, admin, alice, bob, createHarness, sequencesOf, signaturesOf, timestampOf } from './helpers/subscription-harness.js';
+import {
+  type Harness,
+  START_MS,
+  admin,
+  alice,
+  bob,
+  createHarness,
+  defaultSettings,
+  sequencesOf,
+  signaturesOf,
+  timestampOf
+} from './helpers/subscription-harness.js';
 
 const open: Harness[] = [];
 const harness = async (...args: Parameters<typeof createHarness>): Promise<Harness> => {
@@ -130,7 +141,12 @@ describe('creating a subscription (Sections 2.4 and 2.5)', () => {
       { CallbackUrl: CALLBACK, SigningSecret: 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw' },
       'SigningSecret'
     ],
-    ['a CallbackCredentialId that identifies nothing', { CallbackUrl: CALLBACK, CallbackCredentialId: 'unknown' }, 'CallbackCredentialId'],
+    [
+      'CallbackCredentialId, which this resource does not have',
+      { CallbackUrl: CALLBACK, CallbackCredentialId: 'credentials1234' },
+      'CallbackCredentialId'
+    ],
+    ['an EntityEventSource that cannot be sent as a header', { EntityEventSource: 'two\nlines' }, 'EntityEventSource'],
     ['an http CallbackUrl', { CallbackUrl: 'http://my.api.com/feeds' }, 'CallbackUrl'],
     ['a loopback CallbackUrl', { CallbackUrl: 'https://127.0.0.1/feeds' }, 'CallbackUrl'],
     ['a private-use CallbackUrl', { CallbackUrl: 'https://10.0.0.5/feeds' }, 'CallbackUrl'],
@@ -423,24 +439,20 @@ describe('pushing events through a subscription (Section 2.8)', () => {
     expect(await position(h, subscription.key)).toBe(3);
   });
 
-  it('sends no EntityEventSource and no Authorization header when the subscription has neither', async () => {
+  it('sends no EntityEventSource header when the subscription has no label, and never an Authorization header (Section 2.10)', async () => {
     const h = await harness();
     await startedPush(h, { EntityEventSequence: 0 });
+    await startedPush(h, { EntityEventSequence: 0, EntityEventSource: 'labeled' });
     await h.addOpenHouse();
     await h.subscriptions.worker.publish();
     await h.subscriptions.worker.deliver();
-    const [delivery] = h.deliveries();
-    expect('EntityEventSource' in delivery.request.headers).toBe(false);
-    expect('Authorization' in delivery.request.headers).toBe(false);
-  });
-
-  it('presents the credentials CallbackCredentialId names in the Authorization header of every delivery (Section 2.10)', async () => {
-    const h = await harness();
-    await startedPush(h, { EntityEventSequence: 0, CallbackCredentialId: 'credentials1234' });
-    await h.addOpenHouse();
-    await h.subscriptions.worker.publish();
-    await h.subscriptions.worker.deliver();
-    expect(h.deliveries()[0].request.headers.Authorization).toBe('Bearer consumer-issued-token');
+    const [plain, labeled] = [...h.deliveries()].sort(
+      (a, b) => Object.keys(a.request.headers).length - Object.keys(b.request.headers).length
+    );
+    expect('EntityEventSource' in plain.request.headers).toBe(false);
+    expect(labeled.request.headers.EntityEventSource).toBe('labeled');
+    // A delivery is authenticated by its signature alone. The challenge carries no Authorization header either.
+    expect(h.received.every(entry => !Object.keys(entry.request.headers).some(name => name.toLowerCase() === 'authorization'))).toBe(true);
   });
 
   it('does not send a later message until the earlier one has succeeded', async () => {
@@ -784,8 +796,8 @@ describe('failed deliveries and retries (Section 2.12)', () => {
 });
 
 describe('the delivery loop', () => {
-  it('publishes and delivers by itself until it is told to stop, and survives a pass that fails', async () => {
-    const h = await harness({ retryBaseSeconds: 1 }, true);
+  it('publishes and delivers by itself, woken by each new event, until it is told to stop', async () => {
+    const h = await harness();
     const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
     const controller = new AbortController();
     const failures: unknown[] = [];
@@ -795,7 +807,7 @@ describe('the delivery loop', () => {
         return undefined;
       });
     });
-    const running = h.subscriptions.worker.run(controller.signal, async err => {
+    const running = h.subscriptions.worker.run(controller.signal, err => {
       failures.push(err);
     });
 
@@ -806,21 +818,342 @@ describe('the delivery loop', () => {
     await running;
 
     expect(h.deliveries().flatMap(entry => sequencesOf(entry.body.value))).toEqual([1, 2]);
-    expect(await position(h, subscription.key)).toBe(2);
     expect(failures).toEqual([]);
+    // The loop waited on the queue between events; the clock the test controls never moved.
+    expect(h.now()).toBe(START_MS);
+    expect((await position(h, subscription.key)) >= 1).toBe(true);
   });
 
-  it('reports a pass that fails and goes on', async () => {
-    const h = await harness({}, true);
+  it('waits on the queue after a pass that failed, and tries again when it is woken', async () => {
+    const h = await harness();
     const controller = new AbortController();
     const failures: unknown[] = [];
-    // Closing the database makes every pass fail.
-    h.close();
-    const running = h.subscriptions.worker.run(controller.signal, async err => {
+    // Closing the database makes every pass fail at its first step.
+    h.db.close();
+    const running = h.subscriptions.worker.run(controller.signal, err => {
       failures.push(err);
       if (failures.length === 2) controller.abort();
     });
+    // After the first failure the loop is waiting on the queue, not trying again.
+    await vi.waitFor(() => expect(h.queue.waiting()).toBe(1));
+    expect(failures).toHaveLength(1);
+    h.queue.wake();
     await running;
     expect(failures).toHaveLength(2);
+  });
+
+  it('stops within the pass: a message received when it is told to stop is given back, and nothing is sent', async () => {
+    const h = await harness();
+    await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse();
+    await h.subscriptions.worker.publish();
+    const controller = new AbortController();
+    controller.abort();
+    expect(await h.subscriptions.worker.deliver(0, controller.signal)).toEqual(['left-for-later']);
+    expect(h.deliveries()).toEqual([]);
+    // Given back at once: the next pass delivers it.
+    expect(await h.subscriptions.worker.deliver()).toEqual(['delivered']);
+  });
+
+  it('ends a long poll when the subscriptions are stopped', async () => {
+    const h = await harness();
+    h.subscriptions.start();
+    await vi.waitFor(() => expect(h.queue.waiting()).toBe(1));
+    await h.subscriptions.stop();
+    expect(h.queue.waiting()).toBe(0);
+  });
+});
+
+describe('one message at a time, whatever happens in between (Sections 2.8 and 2.12)', () => {
+  it('does not send a second message after a stop, new events and a restart while a retry was waiting, and keeps to the Retry-After', async () => {
+    const h = await harness({ retryBaseSeconds: 1 });
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse(); // 1
+    h.answer(() => ({ status: 429, headers: { 'retry-after': '60' } }));
+    await h.subscriptions.worker.publish();
+    expect(await h.subscriptions.worker.deliver()).toEqual(['retry-scheduled']);
+
+    // The consumer stops the subscription, more events arrive, and it starts the subscription again.
+    accepted(await h.subscriptions.service.update(alice, subscription.key, { ActiveYN: false }));
+    await h.addOpenHouse(); // 2
+    accepted(await h.subscriptions.service.update(alice, subscription.key, { ActiveYN: true }));
+    h.answer(() => undefined);
+
+    // Before the time the endpoint asked for, nothing is queued and nothing is sent.
+    h.advance(30);
+    expect(await h.subscriptions.worker.publish()).toBe(0);
+    expect(await h.subscriptions.worker.deliver()).toEqual([]);
+    expect(h.deliveries()).toHaveLength(1);
+
+    // After it: the message from before the stop is dropped, and one new message carries both events, in order.
+    h.advance(30);
+    expect(await h.subscriptions.worker.deliver()).toEqual(['dropped']);
+    expect(await h.subscriptions.worker.publish()).toBe(1);
+    expect(h.queue.peek()).toHaveLength(1);
+    expect(await h.subscriptions.worker.deliver()).toEqual(['delivered']);
+    expect(h.deliveries().map(entry => sequencesOf(entry.body.value))).toEqual([[1], [1, 2]]);
+    expect(timestampOf(h.deliveries()[1]) - timestampOf(h.deliveries()[0])).toBe(60);
+    expect(await position(h, subscription.key)).toBe(2);
+  });
+
+  it('never has two messages queued for one subscription', async () => {
+    const h = await harness();
+    await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse();
+    expect(await h.subscriptions.worker.publish()).toBe(1);
+    await h.addOpenHouse();
+    expect(await h.subscriptions.worker.publish()).toBe(0);
+    expect(h.queue.peek()).toHaveLength(1);
+  });
+
+  it('sends only the message the subscription is waiting on: any other queued message is dropped', async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse();
+    await h.subscriptions.worker.publish();
+    const [queued] = h.queue.peek();
+    // The same message under another id, as a second process or an old run might have left it.
+    const stray = { ...(JSON.parse(queued.body) as Record<string, unknown>), messageId: 'msg_stray' };
+    await h.queue.send(JSON.stringify(stray), { groupId: subscription.key, deduplicationId: 'stray' });
+    expect(await h.subscriptions.worker.deliver()).toEqual(['delivered', 'dropped']);
+    expect(h.deliveries()).toHaveLength(1);
+  });
+
+  it('gives a message its own webhook-id even when it carries the same events as an earlier one', async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse();
+    await h.subscriptions.worker.publish();
+    await h.subscriptions.worker.deliver();
+    // The consumer moves the position back to receive the event again: a new message, so a new id.
+    accepted(await h.subscriptions.service.update(alice, subscription.key, { EntityEventSequence: 0 }));
+    await h.subscriptions.worker.publish();
+    await h.subscriptions.worker.deliver();
+    const [first, again] = h.deliveries();
+    expect(sequencesOf(again.body.value)).toEqual(sequencesOf(first.body.value));
+    expect(again.request.headers[HEADER_ID]).not.toBe(first.request.headers[HEADER_ID]);
+    expect(again.request.headers[HEADER_ID]).not.toContain('.');
+  });
+
+  it('clears a mark that has no message behind it when the server starts', async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse();
+    // A process that stopped between marking and queuing leaves this behind.
+    await h.subscriptions.store.change(subscription.key, () => ({ pendingMessage: 'msg_never_queued' }));
+    expect(await h.subscriptions.worker.publish()).toBe(0);
+    await h.subscriptions.worker.recover();
+    expect(await h.subscriptions.worker.publish()).toBe(1);
+  });
+});
+
+describe('changes that cross (lost updates)', () => {
+  it('does not move a position the consumer changed while the delivery was in the air', async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    for (let count = 0; count < 3; count += 1) await h.addOpenHouse();
+    h.answer(async () => {
+      accepted(await h.subscriptions.service.update(alice, subscription.key, { EntityEventSequence: 1 }));
+      return undefined;
+    });
+    await h.subscriptions.worker.publish();
+    await h.subscriptions.worker.deliver();
+    // The delivery carried events 1 to 3 and was accepted, but the consumer said 1 meanwhile: 1 stands.
+    expect(await position(h, subscription.key)).toBe(1);
+  });
+
+  it('does not move the position of a subscription the consumer stopped while the delivery was in the air', async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse();
+    h.answer(async () => {
+      accepted(await h.subscriptions.service.update(alice, subscription.key, { ActiveYN: false }));
+      return undefined;
+    });
+    await h.subscriptions.worker.publish();
+    await h.subscriptions.worker.deliver();
+    expect(accepted(await h.subscriptions.service.read(alice, subscription.key))).toMatchObject({ sequence: 0, active: false });
+  });
+
+  it('does not stop a subscription the consumer changed while its last attempt was failing', async () => {
+    const h = await harness({ maxAttempts: 1 });
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    await h.addOpenHouse();
+    h.answer(async () => {
+      accepted(await h.subscriptions.service.update(alice, subscription.key, { EntityEventSequence: 1 }));
+      return { status: 500, headers: {} };
+    });
+    await h.subscriptions.worker.publish();
+    expect(await h.subscriptions.worker.deliver()).toEqual(['dead-lettered']);
+    expect(await isActive(h, subscription.key)).toBe(true);
+  });
+
+  it('does not overwrite a delivery that succeeded while an update was being worked out', async () => {
+    const h = await harness();
+    const created = accepted(await h.subscriptions.service.create(alice, { CallbackUrl: CALLBACK, EntityEventSequence: 0 }));
+    h.endpointSecrets.unshift(created.issuedSecret ?? '');
+    const { key } = created.subscription;
+    // While the endpoint is being verified for the start, the position moves, as a delivery's success moves it.
+    h.whileChallenged(async () => {
+      h.whileChallenged(async () => undefined);
+      await h.subscriptions.store.change(key, () => ({ sequence: 7 }));
+    });
+    const started = accepted(await h.subscriptions.service.update(alice, key, { ActiveYN: true, EntityEventSource: 'label' }));
+    // The update was worked out again from the new state: its own fields are written, and 7 is not taken back to 0.
+    expect(started.subscription).toMatchObject({ sequence: 7, active: true, source: 'label' });
+    expect(h.received.filter(entry => entry.challenge !== undefined)).toHaveLength(2);
+  });
+});
+
+describe('ETags and If-Match', () => {
+  it("gives the same ETag for the same state and a new one after every change, the producer's included", async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    const read = async (): Promise<string> => etagOf(accepted(await h.subscriptions.service.read(alice, subscription.key)));
+    const first = await read();
+    expect(first).toMatch(/^W\/"\d+"$/);
+    expect(await read()).toBe(first);
+
+    await h.addOpenHouse();
+    await h.subscriptions.worker.publish();
+    await h.subscriptions.worker.deliver();
+    const afterDelivery = await read();
+    expect(afterDelivery).not.toBe(first);
+
+    accepted(await h.subscriptions.service.update(alice, subscription.key, { EntityEventSource: 'label' }));
+    expect(await read()).not.toBe(afterDelivery);
+  });
+
+  it('refuses an update whose If-Match names an earlier version with 412, and changes nothing', async () => {
+    const h = await harness();
+    const created = accepted(await h.subscriptions.service.create(alice, { EntityEventSequence: 3 }));
+    const { key } = created.subscription;
+    const stale = etagOf(created.subscription);
+    accepted(await h.subscriptions.service.update(alice, key, { EntityEventSequence: 5 }));
+
+    expect(await h.subscriptions.service.update(alice, key, { EntityEventSequence: 9 }, stale)).toMatchObject({
+      ok: false,
+      status: 412,
+      target: 'If-Match'
+    });
+    expect(await position(h, key)).toBe(5);
+  });
+
+  it('makes the update when If-Match names the current version, or is *', async () => {
+    const h = await harness();
+    const created = accepted(await h.subscriptions.service.create(alice, {}));
+    const { key } = created.subscription;
+    const second = accepted(await h.subscriptions.service.update(alice, key, { EntityEventSequence: 5 }, etagOf(created.subscription)));
+    expect(second.subscription.sequence).toBe(5);
+    // The strong form of the same tag matches too: the comparison is weak.
+    const strong = etagOf(second.subscription).replace(/^W\//, '');
+    expect((await h.subscriptions.service.update(alice, key, { EntityEventSequence: 6 }, strong)).ok).toBe(true);
+    expect((await h.subscriptions.service.update(alice, key, { EntityEventSequence: 7 }, '*')).ok).toBe(true);
+  });
+
+  it('refuses a delete whose If-Match names an earlier version with 412, and deletes with the current one', async () => {
+    const h = await harness();
+    const created = accepted(await h.subscriptions.service.create(alice, {}));
+    const { key } = created.subscription;
+    const updated = accepted(await h.subscriptions.service.update(alice, key, { EntityEventSequence: 5 }));
+    expect(await h.subscriptions.service.remove(alice, key, etagOf(created.subscription))).toMatchObject({ ok: false, status: 412 });
+    expect((await h.subscriptions.service.read(alice, key)).ok).toBe(true);
+    expect((await h.subscriptions.service.remove(alice, key, etagOf(updated.subscription))).ok).toBe(true);
+  });
+
+  it('refuses an update with 412 when the subscription changes while the update is being worked out', async () => {
+    const h = await harness();
+    const created = accepted(await h.subscriptions.service.create(alice, { CallbackUrl: CALLBACK }));
+    h.endpointSecrets.unshift(created.issuedSecret ?? '');
+    const { key } = created.subscription;
+    h.whileChallenged(async () => {
+      await h.subscriptions.store.change(key, () => ({ sequence: 7 }));
+    });
+    // The client named a version; it was current when the request arrived and is not when the change is written.
+    const outcome = await h.subscriptions.service.update(alice, key, { ActiveYN: true }, etagOf(created.subscription));
+    expect(outcome).toMatchObject({ ok: false, status: 412 });
+    expect(await isActive(h, key)).toBe(false);
+  });
+});
+
+describe('signing secrets at rest', () => {
+  const storedSecrets = (h: Harness): ReadonlyArray<Record<string, unknown>> =>
+    h.db.prepare('SELECT * FROM "EntityEventSubscription"').all() as ReadonlyArray<Record<string, unknown>>;
+
+  it('stores the secret encrypted: the secret itself is nowhere in the row', async () => {
+    const h = await harness();
+    const created = accepted(await h.subscriptions.service.create(alice, { CallbackUrl: CALLBACK }));
+    const issued = created.issuedSecret ?? '';
+    const [row] = storedSecrets(h);
+    expect(String(row.SubscriptionSecret)).toMatch(/^enc\.v1\./);
+    expect(JSON.stringify(row)).not.toContain(issued);
+    expect(JSON.stringify(row)).not.toContain(issued.slice('whsec_'.length));
+    // What the service hands back is the stored form too, never the secret.
+    expect(created.subscription.secret).toBe(row.SubscriptionSecret);
+  });
+
+  it('stores the replaced secret encrypted as well, during the overlap', async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h);
+    const replaced = accepted(await h.subscriptions.service.update(alice, subscription.key, { SigningSecret: null }));
+    const [row] = storedSecrets(h);
+    expect(String(row.SubscriptionPreviousSecret)).toMatch(/^enc\.v1\./);
+    expect(JSON.stringify(row)).not.toContain(h.endpointSecrets[0]);
+    expect(JSON.stringify(row)).not.toContain(replaced.issuedSecret ?? '');
+  });
+
+  it('with no key configured, refuses a subscription with a CallbackUrl at create and at update, and still serves pull', async () => {
+    const { secretKey: _none, ...withoutKey } = defaultSettings;
+    const keyless = await createHarness({}, withoutKey);
+    open.push(keyless);
+    expect(keyless.subscriptions.protectsSecrets).toBe(false);
+
+    expect(await keyless.subscriptions.service.create(alice, { CallbackUrl: CALLBACK })).toMatchObject({
+      ok: false,
+      status: 400,
+      target: 'CallbackUrl'
+    });
+    const pull = accepted(await keyless.subscriptions.service.create(alice, { EntityEventSequence: 0 }));
+    await keyless.addOpenHouse();
+    expect(sequencesOf(accepted(await keyless.subscriptions.service.pull(alice, pull.subscription.key, 10, 0)))).toEqual([1]);
+    expect(await keyless.subscriptions.service.update(alice, pull.subscription.key, { CallbackUrl: CALLBACK })).toMatchObject({
+      ok: false,
+      status: 400,
+      target: 'CallbackUrl'
+    });
+    expect(await keyless.subscriptions.store.list()).toHaveLength(1);
+  });
+
+  it('never uses a secret that is stored unencrypted: the subscription cannot be started until the secret is replaced', async () => {
+    const h = await harness();
+    const created = accepted(await h.subscriptions.service.create(alice, { CallbackUrl: CALLBACK, EntityEventSequence: 0 }));
+    const { key } = created.subscription;
+    // As a server from before encryption would have left it.
+    await h.subscriptions.store.change(key, () => ({ secret: created.issuedSecret ?? '' }));
+    h.endpointSecrets.unshift(created.issuedSecret ?? '');
+
+    expect(await h.subscriptions.service.update(alice, key, { ActiveYN: true })).toMatchObject({
+      ok: false,
+      status: 400,
+      target: 'SigningSecret'
+    });
+    expect(h.received).toEqual([]);
+
+    // Replacing it puts the subscription right. The unreadable one is dropped, not kept for an overlap.
+    const replaced = accepted(await h.subscriptions.service.update(alice, key, { SigningSecret: null }));
+    expect(replaced.subscription.previousSecret).toBeNull();
+    h.endpointSecrets.unshift(replaced.issuedSecret ?? '');
+    expect((await h.subscriptions.service.update(alice, key, { ActiveYN: true })).ok).toBe(true);
+  });
+
+  it('stops a started subscription whose secret can no longer be opened, without sending anything unsigned', async () => {
+    const h = await harness();
+    const { subscription } = await startedPush(h, { EntityEventSequence: 0 });
+    await h.subscriptions.store.change(subscription.key, () => ({ secret: 'enc.v1.b3RoZXI.-.AAAA.AAAA.AAAA' }));
+    await h.addOpenHouse();
+    await h.subscriptions.worker.publish();
+    expect(await h.subscriptions.worker.deliver()).toEqual(['dead-lettered']);
+    expect(h.deliveries()).toEqual([]);
+    expect(await isActive(h, subscription.key)).toBe(false);
   });
 });

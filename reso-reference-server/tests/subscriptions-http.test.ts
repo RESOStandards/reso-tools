@@ -138,7 +138,6 @@ describe('what the server describes (Sections 2.2 and 2.4)', () => {
       ['EntityEventFilter', 'Edm.String'],
       ['EntityEventSequence', 'Edm.Int64'],
       ['CallbackUrl', 'Edm.String'],
-      ['CallbackCredentialId', 'Edm.String'],
       ['EntityEventSource', 'Edm.String'],
       ['ActiveYN', 'Edm.Boolean'],
       ['SigningSecret', 'Edm.String'],
@@ -150,6 +149,8 @@ describe('what the server describes (Sections 2.2 and 2.4)', () => {
     // What the server keeps for itself is not described.
     expect(edmx).not.toContain('SubscriptionSecret');
     expect(edmx).not.toContain('SubscriptionOwner');
+    // The proposal's draft no longer has this field: a delivery is authenticated by its signature.
+    expect(edmx).not.toContain('CallbackCredentialId');
   });
 
   it('lists the resource in the service document and the three standard values in the Lookup Resource', async () => {
@@ -257,7 +258,6 @@ describe('Create, Update and Delete over HTTP (Section 2.5, with the responses o
       // Omitted in the request: the most recent event, so the subscription begins with the next one.
       EntityEventSequence: await latest(base),
       CallbackUrl: null,
-      CallbackCredentialId: null,
       EntityEventSource: null,
       ActiveYN: true,
       SigningSecret: null
@@ -339,6 +339,62 @@ describe('Create, Update and Delete over HTTP (Section 2.5, with the responses o
     expect((await call(base, 'DELETE', entity(key))).status).toBe(204);
     expect((await call(base, 'GET', entity(key))).status).toBe(404);
     expect((await call(base, 'DELETE', entity(key))).status).toBe(404);
+  });
+
+  it('gives a subscription a real ETag and answers a stale If-Match with 412 (OData 8.2.4)', async () => {
+    const { base } = await serve();
+    const created = await call(base, 'POST', SUBSCRIPTIONS, {});
+    const key = created.body.EntityEventSubscriptionKey;
+    const first = String(created.body['@odata.etag']);
+    expect(created.headers.get('etag')).toBe(first);
+
+    // The same state has the same ETag in every response.
+    const read = await call(base, 'GET', entity(key));
+    expect(read.body['@odata.etag']).toBe(first);
+    expect(read.headers.get('etag')).toBe(first);
+
+    const updated = await call(base, 'PATCH', entity(key), { EntityEventSequence: 5 }, { 'If-Match': first });
+    expect(updated.status).toBe(200);
+    const second = String(updated.body['@odata.etag']);
+    expect(second).not.toBe(first);
+
+    const stale = await call(base, 'PATCH', entity(key), { EntityEventSequence: 9 }, { 'If-Match': first });
+    expect(stale.status).toBe(412);
+    expect(targets(stale)).toEqual(['If-Match']);
+    expect((await call(base, 'GET', entity(key))).body.EntityEventSequence).toBe(5);
+
+    expect((await call(base, 'DELETE', entity(key), undefined, { 'If-Match': first })).status).toBe(412);
+    expect((await call(base, 'GET', entity(key))).status).toBe(200);
+    expect((await call(base, 'DELETE', entity(key), undefined, { 'If-Match': second })).status).toBe(204);
+  });
+
+  it('refuses a subscription with a CallbackUrl when the server has no key to protect the secret, and still serves pull', async () => {
+    const { secretKey: _none, ...withoutKey } = defaultSettings;
+    const dir = await mkdtemp(join(tmpdir(), 'ref-server-subscriptions-'));
+    const instance = await createApp({
+      config: loadConfig({
+        dbBackend: 'sqlite',
+        sqliteDbPath: join(dir, 'test.db'),
+        metadataPath: METADATA_PATH,
+        entityEvent: true,
+        entityEventSubscriptions: true,
+        compactionIntervalMs: 0,
+        subscriptions: withoutKey
+      })
+    });
+    const server = instance.app.listen(0, '127.0.0.1');
+    await new Promise<void>(done => server.once('listening', () => done()));
+    cleanups.push(async () => {
+      await new Promise<void>(done => server.close(() => done()));
+      instance.cleanup();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    const refused = await call(base, 'POST', SUBSCRIPTIONS, { CallbackUrl: 'https://my.api.com/feeds' });
+    expect(refused.status).toBe(400);
+    expect(targets(refused)).toEqual(['CallbackUrl']);
+    expect((await call(base, 'POST', SUBSCRIPTIONS, {})).status).toBe(201);
   });
 
   it('answers 404 to a second client for a subscription the first created (Section 2.4)', async () => {
@@ -544,15 +600,53 @@ describe('the settings', () => {
     expect(settingsWith({ entityEvent: false, entityEventSubscriptions: true })).toThrow(/ENTITY_EVENT=true/);
   });
 
-  it('refuses test-only callback origins on a production instance', () => {
-    expect(
-      settingsWith({
-        entityEvent: true,
-        entityEventSubscriptions: true,
-        productionInstance: true,
-        subscriptions: { ...defaultSettings, testCallbackOrigins: ['http://127.0.0.1:9000'] }
-      })
-    ).toThrow(/production instance/);
+  const on = { entityEvent: true, entityEventSubscriptions: true };
+
+  it('refuses the development setting on a production instance', () => {
+    expect(settingsWith({ ...on, productionInstance: true })).toThrow(/SUBSCRIPTION_DEVELOPMENT.*production instance/);
+  });
+
+  it('refuses test-only callback origins unless the development setting is on', () => {
+    const origins = { testCallbackOrigins: ['http://127.0.0.1:9000'] };
+    expect(settingsWith({ ...on, subscriptions: { ...defaultSettings, ...origins, development: false } })).toThrow(
+      /needs SUBSCRIPTION_DEVELOPMENT=true/
+    );
+    expect(settingsWith({ ...on, subscriptions: { ...defaultSettings, ...origins } })).not.toThrow();
+  });
+
+  it.each([
+    ['http://10.0.0.5:9000'],
+    ['http://example.com'],
+    ['https://internal.example.com:8443'],
+    ['http://127.0.0.1:9000/path'],
+    ['not a url']
+  ])('refuses %s as a test-only callback origin: only a loopback origin is accepted', origin => {
+    expect(settingsWith({ ...on, subscriptions: { ...defaultSettings, testCallbackOrigins: [origin] } })).toThrow(/only loopback origins/);
+  });
+
+  it('accepts IPv4 and IPv6 loopback origins', () => {
+    const origins = ['http://127.0.0.1:9000', 'http://127.8.8.8:1', 'http://[::1]:9000'];
+    expect(settingsWith({ ...on, subscriptions: { ...defaultSettings, testCallbackOrigins: origins } })).not.toThrow();
+  });
+
+  it('refuses to start with authorization off, outside a development server', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ref-server-subscriptions-'));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const start = (development: boolean): Promise<AppInstance> =>
+      createApp({
+        config: loadConfig({
+          dbBackend: 'sqlite',
+          sqliteDbPath: join(dir, development ? 'development.db' : 'strict.db'),
+          metadataPath: METADATA_PATH,
+          ...on,
+          compactionIntervalMs: 0,
+          subscriptions: { ...defaultSettings, development }
+        })
+      });
+    // AUTH_REQUIRED is not set in the tests, so every caller would be the same client.
+    await expect(start(false)).rejects.toThrow(/needs AUTH_REQUIRED=true/);
+    const instance = await start(true);
+    instance.cleanup();
   });
 
   it('needs both queue URLs for the SQS queue', () => {
@@ -566,6 +660,43 @@ describe('the settings', () => {
     expect(config.entityEventSubscriptions).toBe(false);
     expect(config.subscriptions.queue).toBe('local');
     expect(config.subscriptions.testCallbackOrigins).toEqual([]);
-    expect(config.subscriptions.callbackCredentials).toEqual({});
+    expect(config.subscriptions.development).toBe(false);
+    // No key by default: a server that is not given one accepts no subscription with a CallbackUrl.
+    expect(config.subscriptions.secretKey).toBeUndefined();
+  });
+});
+
+describe('a key provider supplied by the host', () => {
+  it('protects signing secrets with the provider the host passes, in place of a key from the settings', async () => {
+    const { secretKey: _none, ...withoutKey } = defaultSettings;
+    const dir = await mkdtemp(join(tmpdir(), 'ref-server-subscriptions-'));
+    const sealedWith: string[] = [];
+    const key = Buffer.alloc(32, 9);
+    const instance = await createApp({
+      config: loadConfig({
+        dbBackend: 'sqlite',
+        sqliteDbPath: join(dir, 'test.db'),
+        metadataPath: METADATA_PATH,
+        entityEvent: true,
+        entityEventSubscriptions: true,
+        compactionIntervalMs: 0,
+        subscriptions: withoutKey
+      }),
+      subscriptionKeyProvider: {
+        forEncryption: async () => {
+          sealedWith.push('host-key');
+          return { keyId: 'host-key', key };
+        },
+        forDecryption: async () => key
+      }
+    });
+    cleanups.push(async () => {
+      instance.cleanup();
+      await rm(dir, { recursive: true, force: true });
+    });
+    expect(instance.subscriptions?.protectsSecrets).toBe(true);
+    const created = await instance.subscriptions?.service.create({ id: 'a', admin: false }, { CallbackUrl: 'https://93.184.215.14/feeds' });
+    expect(created?.ok).toBe(true);
+    expect(sealedWith).toEqual(['host-key']);
   });
 });

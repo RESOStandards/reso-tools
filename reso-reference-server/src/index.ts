@@ -29,6 +29,7 @@ import {
   withEventTypes,
   withSubscriptionResource
 } from './subscriptions/metadata.js';
+import type { KeyProvider } from './subscriptions/secret-cipher.js';
 
 /** Options for creating the server app. */
 export interface CreateAppOptions {
@@ -36,6 +37,11 @@ export interface CreateAppOptions {
   readonly config: ServerConfig;
   /** Path to built UI assets to serve as SPA. When set, serves static files and SPA fallback. */
   readonly uiDistPath?: string;
+  /**
+   * The keys that protect the signing secrets of EntityEvent subscriptions, in place of the key from the settings:
+   * for a host that keeps its keys in a key management service (see `createKmsKeyProvider`).
+   */
+  readonly subscriptionKeyProvider?: KeyProvider;
 }
 
 /** Result of creating the server app. */
@@ -115,7 +121,16 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   const schemaSpecs = subscriptionsOn
     ? [...resourceSpecs, { resourceName: SUBSCRIPTION_RESOURCE, keyField: SUBSCRIPTION_KEY, fields: SUBSCRIPTION_STORED_FIELDS }]
     : resourceSpecs;
-  const eventTypeOptions = subscriptionsOn ? { eventTypes: defaultEventTypes } : {};
+  // Whoever wants to hear of a new event without polling for it. The delivery loop is added once it exists.
+  const eventListeners = new Set<() => void>();
+  const eventTypeOptions = subscriptionsOn
+    ? {
+        eventTypes: defaultEventTypes,
+        onEvent: (): void => {
+          for (const heard of eventListeners) heard();
+        }
+      }
+    : {};
 
   // Create data access layer based on configured backend
   let dal: DataAccessLayer;
@@ -172,8 +187,11 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
         sqliteDb.exec(stmt);
       }
       // A database file from before EventTypes existed has an EntityEvent table without the column: add it.
-      const eventColumns = sqliteDb.pragma('table_info("EntityEvent")') as ReadonlyArray<{ readonly name: string }>;
-      if (subscriptionsOn && eventColumns.length > 0 && !eventColumns.some(column => column.name === EVENT_TYPES_FIELD)) {
+      const tableInfo: unknown = sqliteDb.pragma('table_info("EntityEvent")');
+      const eventColumns = (Array.isArray(tableInfo) ? tableInfo : []).flatMap((column: unknown) =>
+        typeof column === 'object' && column !== null && 'name' in column && typeof column.name === 'string' ? [column.name] : []
+      );
+      if (subscriptionsOn && eventColumns.length > 0 && !eventColumns.includes(EVENT_TYPES_FIELD)) {
         sqliteDb.exec(`ALTER TABLE "EntityEvent" ADD COLUMN "${EVENT_TYPES_FIELD}" TEXT`);
       }
       console.log(`SQLite schema initialized (${ddl.length} statements).`);
@@ -345,10 +363,25 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
         settings: config.subscriptions,
         auth: authConfig,
         baseUrlOverride: config.baseUrlOverride,
-        metadataVersion: metadata.version
+        metadataVersion: metadata.version,
+        ...(options.subscriptionKeyProvider && { keyProvider: options.subscriptionKeyProvider })
       })
     : undefined;
+  // A subscription belongs to the client whose token created it. With authorization off, every caller is one shared
+  // client and could read, change and delete every subscription, so that is allowed only on a development server.
+  if (subscriptions && !authConfig.authRequired && !config.subscriptions.development) {
+    void subscriptions.stop();
+    cleanupFn();
+    throw new Error(
+      'ENTITY_EVENT_SUBSCRIPTIONS=true needs AUTH_REQUIRED=true, so that each subscription has an owner. A development or test server can set SUBSCRIPTION_DEVELOPMENT=true instead.'
+    );
+  }
   if (subscriptions) {
+    eventListeners.add(subscriptions.notify);
+    if (!subscriptions.protectsSecrets) {
+      console.warn('  No SUBSCRIPTION_SECRET_KEY: subscriptions with a CallbackUrl are refused. Subscriptions that are read still work.');
+    }
+    if (config.subscriptions.development) console.warn('  WARNING: SUBSCRIPTION_DEVELOPMENT=true: this is not a production configuration.');
     if (config.subscriptions.testCallbackOrigins.length > 0) {
       console.warn(`  WARNING: test-only callback origins are allowed: ${config.subscriptions.testCallbackOrigins.join(', ')}`);
     }
@@ -546,8 +579,9 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
 
   const cleanup = (): void => {
     if (compactionTimer) clearInterval(compactionTimer);
-    subscriptions?.stop();
-    cleanupFn();
+    // The delivery loop ends its pass before the database is closed under it.
+    if (subscriptions) void subscriptions.stop().then(cleanupFn, cleanupFn);
+    else cleanupFn();
   };
 
   return {
@@ -569,6 +603,11 @@ export const startServer = (app: express.Express, config: ServerConfig): Server 
     console.log(`  Metadata: ${config.baseUrl}/$metadata`);
     console.log(`  Health:   ${config.baseUrl}/health`);
   });
+
+// Protecting the signing secrets of EntityEvent subscriptions: the provider interface a host can implement, and the
+// two providers this package has (a key from the settings, and envelope encryption with a key management service).
+export { createEnvironmentKeyProvider, createKmsKeyProvider } from './subscriptions/secret-cipher.js';
+export type { EncryptionKey, KeyManagementService, KeyProvider } from './subscriptions/secret-cipher.js';
 
 // Re-export config types and loader for consumers
 export { loadConfig } from './config.js';

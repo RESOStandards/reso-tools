@@ -4,53 +4,76 @@
  * The queue has to be a FIFO queue: `MessageGroupId` is the subscription, which gives the order per subscription and
  * holds back only the group whose message is in flight. Retries are scheduled with `ChangeMessageVisibility`.
  *
- * The client is passed in as the one function this module needs, so the module has no import of the SDK and a test
- * can supply its own. `createSqsSender` builds that function from `@aws-sdk/client-sqs`, loaded only when asked for.
+ * The client is passed in as the four operations this module needs, so the module has no import of the SDK and a
+ * test can supply its own. `createSqsClient` builds them from `@aws-sdk/client-sqs`, loaded only when asked for.
  */
 
 import { type DeliveryQueue, MAX_VISIBILITY_SECONDS, type QueueMessage, type ReceiveOptions, type SendOptions } from './queue.js';
 
-/** The four SQS operations used, by name, with the input each takes. */
-export type SqsOperation = 'SendMessage' | 'ReceiveMessage' | 'DeleteMessage' | 'ChangeMessageVisibility';
+export interface SqsSendInput {
+  readonly QueueUrl: string;
+  readonly MessageBody: string;
+  readonly MessageGroupId: string;
+  readonly MessageDeduplicationId: string;
+}
 
-/** Sends one SQS operation and returns its output. */
-export type SqsSender = (operation: SqsOperation, input: Readonly<Record<string, unknown>>) => Promise<unknown>;
+export interface SqsReceiveInput {
+  readonly QueueUrl: string;
+  readonly MaxNumberOfMessages: number;
+  readonly WaitTimeSeconds: number;
+  readonly VisibilityTimeout: number;
+  readonly MessageSystemAttributeNames: ReadonlyArray<'ApproximateReceiveCount' | 'MessageGroupId'>;
+}
 
-interface ReceivedSqsMessage {
+export interface SqsReceivedMessage {
   readonly MessageId?: string;
   readonly ReceiptHandle?: string;
   readonly Body?: string;
   readonly Attributes?: Readonly<Record<string, string>>;
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null;
+export interface SqsDeleteInput {
+  readonly QueueUrl: string;
+  readonly ReceiptHandle: string;
+}
 
-const receivedMessages = (output: unknown): ReadonlyArray<ReceivedSqsMessage> =>
-  isRecord(output) && Array.isArray(output.Messages) ? (output.Messages as ReadonlyArray<ReceivedSqsMessage>) : [];
+export interface SqsVisibilityInput extends SqsDeleteInput {
+  readonly VisibilityTimeout: number;
+}
+
+/** The four SQS operations used. */
+export interface SqsClient {
+  readonly sendMessage: (input: SqsSendInput) => Promise<void>;
+  readonly receiveMessage: (input: SqsReceiveInput, signal?: AbortSignal) => Promise<ReadonlyArray<SqsReceivedMessage>>;
+  readonly deleteMessage: (input: SqsDeleteInput) => Promise<void>;
+  readonly changeMessageVisibility: (input: SqsVisibilityInput) => Promise<void>;
+}
 
 /** SQS allows a long poll of at most 20 seconds and at most 10 messages per receive. */
 const MAX_WAIT_SECONDS = 20;
 const MAX_RECEIVE = 10;
 
-export const createSqsQueue = (send: SqsSender, queueUrl: string): DeliveryQueue => ({
-  send: async (body: string, options: SendOptions): Promise<void> => {
-    await send('SendMessage', {
+export const createSqsQueue = (client: SqsClient, queueUrl: string): DeliveryQueue => ({
+  send: (body: string, options: SendOptions): Promise<void> =>
+    client.sendMessage({
       QueueUrl: queueUrl,
       MessageBody: body,
       MessageGroupId: options.groupId,
       MessageDeduplicationId: options.deduplicationId
-    });
-  },
+    }),
 
   receive: async (options: ReceiveOptions): Promise<ReadonlyArray<QueueMessage>> => {
-    const output = await send('ReceiveMessage', {
-      QueueUrl: queueUrl,
-      MaxNumberOfMessages: Math.min(Math.max(options.maxMessages, 1), MAX_RECEIVE),
-      WaitTimeSeconds: Math.min(Math.max(options.waitSeconds, 0), MAX_WAIT_SECONDS),
-      VisibilityTimeout: Math.min(options.visibilityTimeoutSeconds, MAX_VISIBILITY_SECONDS),
-      MessageSystemAttributeNames: ['ApproximateReceiveCount', 'MessageGroupId']
-    });
-    return receivedMessages(output).flatMap(message =>
+    const messages = await client.receiveMessage(
+      {
+        QueueUrl: queueUrl,
+        MaxNumberOfMessages: Math.min(Math.max(options.maxMessages, 1), MAX_RECEIVE),
+        WaitTimeSeconds: Math.min(Math.max(options.waitSeconds, 0), MAX_WAIT_SECONDS),
+        VisibilityTimeout: Math.min(options.visibilityTimeoutSeconds, MAX_VISIBILITY_SECONDS),
+        MessageSystemAttributeNames: ['ApproximateReceiveCount', 'MessageGroupId']
+      },
+      options.signal
+    );
+    return messages.flatMap(message =>
       message.MessageId !== undefined && message.ReceiptHandle !== undefined && message.Body !== undefined
         ? [
             {
@@ -65,17 +88,17 @@ export const createSqsQueue = (send: SqsSender, queueUrl: string): DeliveryQueue
     );
   },
 
-  delete: async (receiptHandle: string): Promise<void> => {
-    await send('DeleteMessage', { QueueUrl: queueUrl, ReceiptHandle: receiptHandle });
-  },
+  delete: (receiptHandle: string): Promise<void> => client.deleteMessage({ QueueUrl: queueUrl, ReceiptHandle: receiptHandle }),
 
-  changeVisibility: async (receiptHandle: string, seconds: number): Promise<void> => {
-    await send('ChangeMessageVisibility', {
+  changeVisibility: (receiptHandle: string, seconds: number): Promise<void> =>
+    client.changeMessageVisibility({
       QueueUrl: queueUrl,
       ReceiptHandle: receiptHandle,
       VisibilityTimeout: Math.min(Math.max(Math.round(seconds), 0), MAX_VISIBILITY_SECONDS)
-    });
-  }
+    }),
+
+  // An SQS long poll ends by itself after its wait, so there is nothing to wake.
+  wake: (): void => undefined
 });
 
 export interface SqsConnection {
@@ -87,26 +110,33 @@ export interface SqsConnection {
   readonly endpoint?: string;
 }
 
-/** Builds an `SqsSender` from `@aws-sdk/client-sqs`. The SDK is imported here and nowhere else. */
-export const createSqsSender = async (connection: SqsConnection): Promise<{ readonly send: SqsSender; readonly close: () => void }> => {
+/** Builds an `SqsClient` from `@aws-sdk/client-sqs`. The SDK is imported here and nowhere else. */
+export const createSqsClient = async (connection: SqsConnection): Promise<{ readonly client: SqsClient; readonly close: () => void }> => {
   const sdk = await import('@aws-sdk/client-sqs');
-  const client = new sdk.SQSClient({
+  const sqs = new sdk.SQSClient({
     region: connection.region,
     ...(connection.endpoint !== undefined && {
       endpoint: connection.endpoint,
       credentials: { accessKeyId: 'local', secretAccessKey: 'local' }
     })
   });
-  const commands = {
-    SendMessage: sdk.SendMessageCommand,
-    ReceiveMessage: sdk.ReceiveMessageCommand,
-    DeleteMessage: sdk.DeleteMessageCommand,
-    ChangeMessageVisibility: sdk.ChangeMessageVisibilityCommand
-  } as const;
-  const send: SqsSender = async (operation, input) => {
-    // The SDK's command inputs are checked by SQS itself; this module builds each of them above.
-    const Command = commands[operation] as new (input: never) => InstanceType<typeof sdk.SendMessageCommand>;
-    return client.send(new Command(input as never));
+  const client: SqsClient = {
+    sendMessage: async input => {
+      await sqs.send(new sdk.SendMessageCommand(input));
+    },
+    receiveMessage: async (input, signal) => {
+      const output = await sqs.send(
+        new sdk.ReceiveMessageCommand({ ...input, MessageSystemAttributeNames: [...input.MessageSystemAttributeNames] }),
+        signal ? { abortSignal: signal } : {}
+      );
+      return output.Messages ?? [];
+    },
+    deleteMessage: async input => {
+      await sqs.send(new sdk.DeleteMessageCommand(input));
+    },
+    changeMessageVisibility: async input => {
+      await sqs.send(new sdk.ChangeMessageVisibilityCommand(input));
+    }
   };
-  return { send, close: () => client.destroy() };
+  return { client, close: () => sqs.destroy() };
 };

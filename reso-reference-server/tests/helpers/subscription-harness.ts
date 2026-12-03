@@ -48,7 +48,11 @@ export const defaultSettings: SubscriptionSettings = {
   requestTimeoutMs: 15000,
   batchSize: 25,
   secretOverlapSeconds: 3600,
-  callbackCredentials: { credentials1234: 'consumer-issued-token' },
+  pollSeconds: 2,
+  // A key for tests only: 32 bytes of zeros would do, these are the bytes 0 to 31.
+  secretKey: 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=',
+  previousSecretKeys: {},
+  development: true,
   testCallbackOrigins: []
 };
 
@@ -64,7 +68,7 @@ export interface Received {
 }
 
 /** How the scripted endpoint answers a delivery. Returning undefined answers 200. */
-export type Script = (received: Received) => OutboundResponse | Error | undefined;
+export type Script = (received: Received) => OutboundResponse | Error | undefined | Promise<OutboundResponse | Error | undefined>;
 
 export interface Harness {
   readonly subscriptions: Subscriptions;
@@ -85,11 +89,15 @@ export interface Harness {
   readonly answer: (script: Script) => void;
   /** Sets how the endpoint answers the challenge: correctly, wrongly, not at all, or with a failure. */
   readonly answerChallenge: (mode: 'correct' | 'wrong' | 'no-header' | 'redirect' | 'error') => void;
+  /** Work to do while the endpoint holds a challenge unanswered: what else happens during an update. */
+  readonly whileChallenged: (work: () => Promise<void>) => void;
   /** Writes an OpenHouse record, which writes an event. `Canceled` gives the event that event type. */
   readonly addOpenHouse: (status?: string) => Promise<string>;
   /** Writes a Member record: an event of another resource, with no event type. */
   readonly addMember: () => Promise<string>;
   readonly latestSequence: () => Promise<number>;
+  /** The database, for a test that looks at what is stored. */
+  readonly db: ReturnType<typeof createSqliteDb>;
   readonly close: () => void;
 }
 
@@ -97,11 +105,8 @@ export const alice: Caller = { id: 'alice', admin: false };
 export const bob: Caller = { id: 'bob', admin: false };
 export const admin: Caller = { id: 'the-admin', admin: true };
 
-/**
- * `idleAdvancesClock`: a long poll of the queues moves the harness clock by the time it would have waited and lets
- * other work run, instead of sleeping. For a test that runs the worker's loop.
- */
-export const createHarness = async (settings: Partial<SubscriptionSettings> = {}, idleAdvancesClock = false): Promise<Harness> => {
+/** `exact`, when given, is used as the settings as they are, in place of the defaults: for a test that leaves one out. */
+export const createHarness = async (settings: Partial<SubscriptionSettings> = {}, exact?: SubscriptionSettings): Promise<Harness> => {
   const metadata = withEventTypes(await loadMetadata(METADATA_PATH));
   const context = (resource: string): ResourceContext => ({
     resource,
@@ -113,6 +118,7 @@ export const createHarness = async (settings: Partial<SubscriptionSettings> = {}
   const openHouse = context('OpenHouse');
   const member = context('Member');
 
+  const listeners: Array<() => void> = [];
   const db = createSqliteDb(':memory:');
   const ddl = generateSqliteSchema([
     ...[eventContext, openHouse, member].map(ctx => ({ resourceName: ctx.resource, keyField: ctx.keyField, fields: ctx.fields })),
@@ -123,12 +129,17 @@ export const createHarness = async (settings: Partial<SubscriptionSettings> = {}
   const dal = createEntityEventDal(createSqliteDal(db), createSqliteEntityEventWriter(db), {
     baseUrl: 'https://api.reso.org',
     includeResourceRecordUrl: true,
-    eventTypes: defaultEventTypes
+    eventTypes: defaultEventTypes,
+    // A new event wakes the delivery loop, as in the server.
+    onEvent: () => {
+      for (const heard of listeners) heard();
+    }
   });
 
   // The clock, the endpoint's script and its inbox are the harness's own state, changed only through its methods.
   let at = START_MS;
   let script: Script = () => undefined;
+  let duringChallenge: () => Promise<void> = async () => undefined;
   let challengeMode: 'correct' | 'wrong' | 'no-header' | 'redirect' | 'error' = 'correct';
   const received: Received[] = [];
   const endpointSecrets: string[] = [];
@@ -145,6 +156,7 @@ export const createHarness = async (settings: Partial<SubscriptionSettings> = {}
     };
     received.push(entry);
     if (entry.challenge !== undefined) {
+      await duringChallenge();
       if (challengeMode === 'error') throw new Error('connect ECONNREFUSED');
       if (challengeMode === 'redirect') return { status: 307, headers: { location: 'https://elsewhere.example.com/' } };
       if (challengeMode === 'no-header') return { status: 204, headers: {} };
@@ -154,21 +166,17 @@ export const createHarness = async (settings: Partial<SubscriptionSettings> = {}
           : challengeResponse(endpointSecrets[0], entry.challenge);
       return { status: 204, headers: { [HEADER_CHALLENGE_RESPONSE]: response } };
     }
-    const answer = script(entry);
+    const answer = await script(entry);
     if (answer instanceof Error) throw answer;
     return answer ?? { status: 200, headers: {} };
   };
 
-  const idle = async (milliseconds: number): Promise<void> => {
-    at += milliseconds;
-    await new Promise<void>(done => setImmediate(done));
-  };
-  const queue = createLocalQueue({ now, ...(idleAdvancesClock && { idle }) });
+  const queue = createLocalQueue({ now });
   const deadLetter = createLocalQueue({ now });
   const subscriptions = await createSubscriptions({
     dal,
     eventContext,
-    settings: { ...defaultSettings, ...settings },
+    settings: exact ?? { ...defaultSettings, ...settings },
     auth: { adminToken: 'admin-token', writeToken: 'write-token', readToken: 'read-token', authRequired: false },
     baseUrlOverride: 'https://api.reso.org',
     metadataVersion: metadata.version,
@@ -178,6 +186,8 @@ export const createHarness = async (settings: Partial<SubscriptionSettings> = {}
     queue,
     deadLetter
   });
+
+  listeners.push(subscriptions.notify);
 
   const add = async (ctx: ResourceContext, fields: Readonly<Record<string, unknown>>): Promise<string> => {
     const key = randomUUID();
@@ -204,15 +214,19 @@ export const createHarness = async (settings: Partial<SubscriptionSettings> = {}
     answerChallenge: mode => {
       challengeMode = mode;
     },
+    whileChallenged: work => {
+      duringChallenge = work;
+    },
     addOpenHouse: (status = 'Active') => add(openHouse, { OpenHouseStatus: status }),
     addMember: () => add(member, { MemberFirstName: 'Test' }),
     latestSequence: async () => {
       const latest = await dal.queryCollection(eventContext, { $orderby: 'EntityEventSequence desc', $top: 1 });
       return Number(latest.value[0]?.EntityEventSequence ?? 0);
     },
+    db,
     close: () => {
-      subscriptions.stop();
-      db.close();
+      void subscriptions.stop();
+      if (db.open) db.close();
     }
   };
 };

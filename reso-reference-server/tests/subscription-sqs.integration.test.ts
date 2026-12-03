@@ -20,23 +20,25 @@ import { createApp, loadConfig } from '../src/index.js';
 import { createDeliveryWorker } from '../src/subscriptions/delivery-worker.js';
 import { createEventReader } from '../src/subscriptions/events.js';
 import type { DeliveryQueue } from '../src/subscriptions/queue.js';
-import { type SqsSender, createSqsQueue, createSqsSender } from '../src/subscriptions/sqs-queue.js';
+import { createEnvironmentKeyProvider, createSecretCipher, defaultKeyId, parseKey } from '../src/subscriptions/secret-cipher.js';
+import { type SqsClient, createSqsClient, createSqsQueue } from '../src/subscriptions/sqs-queue.js';
 import { type Harness, METADATA_PATH, alice, createHarness, defaultSettings, sequencesOf } from './helpers/subscription-harness.js';
 import { startReceiver } from './helpers/webhook-receiver.js';
 
 const endpoint = process.env.SQS_ENDPOINT;
 const queueUrl = (name: string): string => `${endpoint}/000000000000/${name}`;
 const once = { maxMessages: 10, waitSeconds: 0, visibilityTimeoutSeconds: 30 };
+const testKey = parseKey(defaultSettings.secretKey ?? '', 'the test key');
 
 describe.skipIf(endpoint === undefined)('the SQS queue on a local container', () => {
-  let connection: { readonly send: SqsSender; readonly close: () => void };
+  let connection: { readonly client: SqsClient; readonly close: () => void };
   let queue: DeliveryQueue;
   let deadLetter: DeliveryQueue;
 
   beforeAll(async () => {
-    connection = await createSqsSender({ region: 'us-east-1', endpoint: endpoint ?? '' });
-    queue = createSqsQueue(connection.send, queueUrl('subscription-deliveries.fifo'));
-    deadLetter = createSqsQueue(connection.send, queueUrl('subscription-dead-letters.fifo'));
+    connection = await createSqsClient({ region: 'us-east-1', endpoint: endpoint ?? '' });
+    queue = createSqsQueue(connection.client, queueUrl('subscription-deliveries.fifo'));
+    deadLetter = createSqsQueue(connection.client, queueUrl('subscription-dead-letters.fifo'));
   });
   afterAll(() => connection?.close());
 
@@ -124,7 +126,9 @@ describe.skipIf(endpoint === undefined)('the SQS queue on a local container', ()
         },
         now: h.now,
         random: () => 0,
-        callbackCredentials: {},
+        // The key the harness's settings name, so the worker opens what the service sealed.
+        cipher: createSecretCipher(createEnvironmentKeyProvider({ current: { id: defaultKeyId(testKey), key: testKey }, previous: {} })),
+        pollSeconds: 1,
         resoContext: 'urn:reso:metadata:2.0:resource:entityevent',
         batchSize: defaultSettings.batchSize,
         maxAttempts: 2,

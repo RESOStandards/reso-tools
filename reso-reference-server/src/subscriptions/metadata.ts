@@ -104,14 +104,6 @@ export const SUBSCRIPTION_PUBLIC_FIELDS: ReadonlyArray<ResoField> = [
     8000
   ),
   field(
-    'CallbackCredentialId',
-    'Edm.String',
-    true,
-    'Callback Credential ID',
-    'The identifier of the credentials, established with the producer outside this resource, that the producer presents to the CallbackUrl.',
-    255
-  ),
-  field(
     'EntityEventSource',
     'Edm.String',
     true,
@@ -150,7 +142,7 @@ export const SUBSCRIPTION_PUBLIC_FIELDS: ReadonlyArray<ResoField> = [
 
 /**
  * What the server keeps for a subscription and never serves: who owns it, its secrets, which URL passed
- * verification and the message that is on its way. `SigningSecret` is not stored under that name: it is null in every
+ * verification, the message that is on its way, its version and a time the endpoint asked the server to wait until. `SigningSecret` is not stored under that name: it is null in every
  * read, and present only in the response that creates or replaces the secret.
  */
 export const SUBSCRIPTION_INTERNAL_FIELDS: ReadonlyArray<ResoField> = [
@@ -183,6 +175,20 @@ export const SUBSCRIPTION_INTERNAL_FIELDS: ReadonlyArray<ResoField> = [
     true,
     'Subscription Pending Message',
     'Internal: the identifier of the message that is being delivered.'
+  ),
+  field(
+    'SubscriptionVersion',
+    'Edm.Int64',
+    false,
+    'Subscription Version',
+    'Internal: a number that goes up with every change, from which the ETag is made.'
+  ),
+  field(
+    'SubscriptionRetryNotBefore',
+    'Edm.String',
+    true,
+    'Subscription Retry Not Before',
+    'Internal: the time a Retry-After from the endpoint asks the server to wait until.'
   )
 ];
 

@@ -9,12 +9,11 @@ import { type Request, type Response, Router } from 'express';
 import type { AuthTokenConfig } from '../auth/config.js';
 import { resolveRole } from '../auth/config.js';
 import { requireAuth } from '../auth/middleware.js';
-import { buildAnnotations } from '../odata/annotations.js';
 import { resolveBaseUrl } from '../odata/base-url.js';
 import { buildODataError } from '../odata/errors.js';
 import { setODataHeaders } from '../odata/headers.js';
 import { ENTITY_EVENT, SUBSCRIPTION_EVENTS_NAVIGATION, SUBSCRIPTION_KEY, SUBSCRIPTION_RESOURCE } from './metadata.js';
-import type { Caller, Changed, Refusal, SubscriptionService } from './service.js';
+import { type Caller, type Changed, type Refusal, type SubscriptionService, etagOf } from './service.js';
 import type { Subscription } from './store.js';
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -22,8 +21,8 @@ const MAX_PAGE_SIZE = 2000;
 
 /**
  * Who is asking: the bearer token presented, as a hash, so two clients never see each other's subscriptions and the
- * token itself is never stored. A request with no token is one shared anonymous client, as on a development server
- * that requires no authorization. The admin token administers every subscription.
+ * token itself is never stored. A request with no token is one shared anonymous client, which exists only on a
+ * development server that requires no authorization. The admin token administers every subscription.
  */
 const callerOf = (req: Request, auth: AuthTokenConfig): Caller => {
   const header = req.headers.authorization;
@@ -38,19 +37,27 @@ export const representation = (subscription: Subscription, issuedSecret?: string
   EntityEventFilter: subscription.filter,
   EntityEventSequence: subscription.sequence,
   CallbackUrl: subscription.callbackUrl,
-  CallbackCredentialId: subscription.credentialId,
   EntityEventSource: subscription.source,
   ActiveYN: subscription.active,
   SigningSecret: issuedSecret ?? null,
   ModificationTimestamp: subscription.modified
 });
 
+/** The OData annotations of a subscription. The ETag is the subscription's own, the same in every response for one state. */
+const annotations = (baseUrl: string, subscription: Subscription): Record<string, string> => ({
+  '@odata.context': `${baseUrl}/$metadata#${SUBSCRIPTION_RESOURCE}/$entity`,
+  '@odata.id': `${baseUrl}/${SUBSCRIPTION_RESOURCE}('${subscription.key}')`,
+  '@odata.editLink': `${baseUrl}/${SUBSCRIPTION_RESOURCE}('${subscription.key}')`,
+  '@odata.etag': etagOf(subscription)
+});
+
+const ERROR_CODES: Readonly<Record<Refusal['status'], string>> = { 400: '20100', 404: '40400', 409: '40900', 412: '41200' };
+
 const sendRefusal = (res: Response, refusal: Refusal, operation: string): void => {
   setODataHeaders(res);
-  const code = refusal.status === 404 ? '40400' : refusal.status === 409 ? '40900' : '20100';
   res
     .status(refusal.status)
-    .json(buildODataError(code, refusal.message, [{ target: refusal.target, message: refusal.message }], operation));
+    .json(buildODataError(ERROR_CODES[refusal.status], refusal.message, [{ target: refusal.target, message: refusal.message }], operation));
 };
 
 const sendFailure = (res: Response, err: unknown, operation: string): void => {
@@ -58,7 +65,10 @@ const sendFailure = (res: Response, err: unknown, operation: string): void => {
   res.status(500).json(buildODataError('50000', err instanceof Error ? err.message : 'Internal server error', [], operation));
 };
 
-const prefersMinimal = (req: Request): boolean => (req.headers.prefer as string | undefined)?.includes('return=minimal') ?? false;
+const headerText = (value: string | ReadonlyArray<string> | undefined): string | undefined =>
+  typeof value === 'string' ? value : value?.join(', ');
+
+const prefersMinimal = (req: Request): boolean => headerText(req.headers.prefer)?.includes('return=minimal') ?? false;
 
 const nonNegativeInteger = (value: unknown): number | undefined =>
   typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : undefined;
@@ -74,6 +84,7 @@ export const createSubscriptionRouter = (
   const read = requireAuth('read', auth);
   const write = requireAuth('write', auth);
   const keyOf = (req: Request): string => decodeURIComponent(String(req.params['0']));
+  const ifMatchOf = (req: Request): string | undefined => headerText(req.headers['if-match']);
 
   /**
    * Answers a create or an update. The representation is returned whenever a secret was issued, whatever the Prefer
@@ -83,16 +94,14 @@ export const createSubscriptionRouter = (
     const { subscription, issuedSecret } = changed;
     const baseUrl = resolveBaseUrl(req, baseUrlOverride);
     const locationUrl = `${baseUrl}/${SUBSCRIPTION_RESOURCE}('${subscription.key}')`;
+    res.set('ETag', etagOf(subscription));
     if (prefersMinimal(req) && issuedSecret === undefined) {
       setODataHeaders(res, { entityId: subscription.key, locationUrl, preferenceApplied: 'return=minimal' });
       res.status(204).send();
       return;
     }
     setODataHeaders(res, { entityId: subscription.key, locationUrl, preferenceApplied: 'return=representation' });
-    res.status(created ? 201 : 200).json({
-      ...buildAnnotations(baseUrl, SUBSCRIPTION_RESOURCE, subscription.key),
-      ...representation(subscription, issuedSecret)
-    });
+    res.status(created ? 201 : 200).json({ ...annotations(baseUrl, subscription), ...representation(subscription, issuedSecret) });
   };
 
   router.post(`/${SUBSCRIPTION_RESOURCE}`, write, async (req, res) => {
@@ -111,7 +120,7 @@ export const createSubscriptionRouter = (
       setODataHeaders(res);
       res.status(200).json({
         '@odata.context': `${resolveBaseUrl(req, baseUrlOverride)}/$metadata#${SUBSCRIPTION_RESOURCE}`,
-        value: subscriptions.map(subscription => representation(subscription))
+        value: subscriptions.map(subscription => ({ '@odata.etag': etagOf(subscription), ...representation(subscription) }))
       });
     } catch (err) {
       sendFailure(res, err, 'Query');
@@ -123,18 +132,17 @@ export const createSubscriptionRouter = (
       const outcome = await service.read(callerOf(req, auth), keyOf(req));
       if (!outcome.ok) return sendRefusal(res, outcome, 'Read');
       setODataHeaders(res);
-      res.status(200).json({
-        ...buildAnnotations(resolveBaseUrl(req, baseUrlOverride), SUBSCRIPTION_RESOURCE, outcome.value.key),
-        ...representation(outcome.value)
-      });
+      res.set('ETag', etagOf(outcome.value));
+      res.status(200).json({ ...annotations(resolveBaseUrl(req, baseUrlOverride), outcome.value), ...representation(outcome.value) });
     } catch (err) {
       sendFailure(res, err, 'Read');
     }
   });
 
+  // An update or a delete with If-Match is made only to the version the ETag names: otherwise 412 (OData 8.2.4).
   router.patch(keyPattern, write, async (req, res) => {
     try {
-      const outcome = await service.update(callerOf(req, auth), keyOf(req), req.body);
+      const outcome = await service.update(callerOf(req, auth), keyOf(req), req.body, ifMatchOf(req));
       if (!outcome.ok) return sendRefusal(res, outcome, 'Update');
       sendChanged(req, res, outcome.value, false);
     } catch (err) {
@@ -144,7 +152,7 @@ export const createSubscriptionRouter = (
 
   router.delete(keyPattern, write, async (req, res) => {
     try {
-      const outcome = await service.remove(callerOf(req, auth), keyOf(req));
+      const outcome = await service.remove(callerOf(req, auth), keyOf(req), ifMatchOf(req));
       if (!outcome.ok) return sendRefusal(res, outcome, 'Delete');
       setODataHeaders(res);
       res.status(204).send();
