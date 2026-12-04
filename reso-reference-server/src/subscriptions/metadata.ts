@@ -201,9 +201,17 @@ export const SUBSCRIPTION_STORED_FIELDS: ReadonlyArray<ResoField> = [
 const has = (metadata: ResoMetadata, resource: string, fieldName?: string): boolean =>
   metadata.fields.some(f => f.resourceName === resource && (fieldName === undefined || f.fieldName === fieldName));
 
-/** The metadata with `EventTypes` and its lookup added to the EntityEvent Resource, unless the file defines it. */
-export const withEventTypes = (metadata: ResoMetadata): ResoMetadata =>
-  has(metadata, ENTITY_EVENT, EVENT_TYPES_FIELD) || !has(metadata, ENTITY_EVENT)
+/** The display names of the standard `EntityEventTypes` values, which a classifier names. */
+export const STANDARD_EVENT_TYPES: ReadonlyArray<string> = EVENT_TYPE_VALUES.map(([, displayName]) => displayName);
+
+/**
+ * The metadata with `EventTypes` and its lookup added to the EntityEvent Resource, unless the file defines it, and
+ * with a deployment's local values added to the lookup. A local value carries no StandardName, so the Lookup Resource
+ * serves it as a local value: its display name, with no StandardLookupValue.
+ */
+export const withEventTypes = (metadata: ResoMetadata, localValues: ReadonlyArray<string> = []): ResoMetadata => {
+  if (!has(metadata, ENTITY_EVENT)) return metadata;
+  const base: ResoMetadata = has(metadata, ENTITY_EVENT, EVENT_TYPES_FIELD)
     ? metadata
     : {
         ...metadata,
@@ -212,6 +220,28 @@ export const withEventTypes = (metadata: ResoMetadata): ResoMetadata =>
           ? metadata.lookups
           : [...metadata.lookups, ...eventTypeLookups]
       };
+  const missing = [...new Set(localValues)].filter(
+    value =>
+      !base.lookups.some(
+        l => l.lookupName === EVENT_TYPES_LOOKUP && (l.lookupValue === value || l.annotations?.some(a => a.value === value))
+      )
+  );
+  return missing.length === 0 ? base : { ...base, lookups: [...base.lookups, ...missing.map(localEventTypeLookup)] };
+};
+
+/**
+ * A local value of `EntityEventTypes`, shaped as the Lookup Resource shapes any local value: the display name as the
+ * lookupValue, its OData name as the LegacyODataValue, and no StandardName.
+ */
+const localEventTypeLookup = (value: string): ResoLookup => {
+  const odataName = value.replace(/[^A-Za-z0-9_]/g, '');
+  return {
+    lookupName: EVENT_TYPES_LOOKUP,
+    lookupValue: value,
+    type: 'Edm.Int32',
+    annotations: /^[A-Za-z_]/.test(odataName) ? [{ term: 'RESO.OData.Metadata.LegacyODataValue', value: odataName }] : []
+  };
+};
 
 /** The metadata with the EntityEventSubscription Resource added: the served fields, or the stored ones. */
 export const withSubscriptionResource = (metadata: ResoMetadata, view: 'served' | 'stored'): ResoMetadata =>

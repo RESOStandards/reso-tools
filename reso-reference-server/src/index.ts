@@ -9,7 +9,7 @@ import { loadConfig } from './config.js';
 import type { ServerConfig } from './config.js';
 import type { DataAccessLayer } from './db/data-access.js';
 import type { CompactionRunner } from './db/entity-event-compaction.js';
-import { createEntityEventDal, defaultEventTypes } from './db/entity-event-dal.js';
+import { type LocalEventTypes, createEntityEventDal, withLocalEventTypes } from './db/entity-event-dal.js';
 import { createSwaggerRouter } from './docs/swagger.js';
 import { generateEdmx } from './metadata/edmx-generator.js';
 import { getFieldsForResource, getKeyFieldForResource, getLookupsForType, isEnumType, loadMetadata } from './metadata/loader.js';
@@ -23,6 +23,7 @@ import { type Subscriptions, createSubscriptions } from './subscriptions/index.j
 import {
   ENTITY_EVENT,
   EVENT_TYPES_FIELD,
+  STANDARD_EVENT_TYPES,
   SUBSCRIPTION_KEY,
   SUBSCRIPTION_RESOURCE,
   SUBSCRIPTION_STORED_FIELDS,
@@ -42,7 +43,16 @@ export interface CreateAppOptions {
    * for a host that keeps its keys in a key management service (see `createKmsKeyProvider`).
    */
   readonly subscriptionKeyProvider?: KeyProvider;
+  /**
+   * A deployment's own event types, beside the standard ones (RCP-49, Section 2.2): the server advertises the values in
+   * the `EntityEventTypes` lookup and writes each event with the types the classifier names. Used only when
+   * subscriptions are on.
+   */
+  readonly localEventTypes?: LocalEventTypes;
 }
+
+/** An OData identifier: what an enumeration member is named in enum-type mode. */
+const ODATA_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Result of creating the server app. */
 export interface AppInstance {
@@ -84,7 +94,12 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   // Load metadata
   // With subscriptions on, the EntityEvent Resource also has the EventTypes field and its lookup (RCP-49, Section 2.2).
   const loadedMetadata = await loadMetadata(config.metadataPath);
-  const metadata = config.entityEventSubscriptions ? withEventTypes(loadedMetadata) : loadedMetadata;
+  const localEventTypeValues = options.localEventTypes?.values ?? [];
+  const badLocalValues = config.enumMode === 'enum-type' ? localEventTypeValues.filter(value => !ODATA_IDENTIFIER.test(value)) : [];
+  if (badLocalValues.length > 0) {
+    throw new Error(`Local event types must be OData identifiers in enum-type mode: ${badLocalValues.join(', ')}`);
+  }
+  const metadata = config.entityEventSubscriptions ? withEventTypes(loadedMetadata, localEventTypeValues) : loadedMetadata;
   console.log(`  EntityEvent subscriptions: ${config.entityEventSubscriptions ? 'enabled' : 'disabled'}`);
   console.log(`Loaded RESO metadata v${metadata.version}: ${metadata.fields.length} fields, ${metadata.lookups.length} lookups`);
 
@@ -125,7 +140,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   const eventListeners = new Set<() => void>();
   const eventTypeOptions = subscriptionsOn
     ? {
-        eventTypes: defaultEventTypes,
+        eventTypes: withLocalEventTypes(options.localEventTypes, STANDARD_EVENT_TYPES),
         onEvent: (): void => {
           for (const heard of eventListeners) heard();
         }
@@ -627,6 +642,7 @@ export { reconcileLookups } from './metadata/lookup-reconciler.js';
 // its Lookup rows in line with the metadata after the first seeding (the seeder fills only an empty table).
 export { buildLookupRecords } from './metadata/lookup-seeder.js';
 export type { DataAccessLayer, ResourceContext } from './db/data-access.js';
+export type { EventTypeClassifier, LocalEventTypes, RecordChange } from './db/entity-event-dal.js';
 // The DAL takes a ResourceContext for every call, so a host writing through it needs to build one from the same metadata
 // file the server loaded: for example a job that loads records into a production instance's database.
 export { loadMetadata } from './metadata/loader.js';

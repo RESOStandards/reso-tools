@@ -26,6 +26,11 @@ export interface EntityEventWriter {
 export interface RecordChange {
   readonly action: 'create' | 'update' | 'delete';
   readonly resourceName: string;
+  /**
+   * The key of the record. A delete carries no body, so this is what a deployment's classifier has to go on when it
+   * names why a record was removed (`Delete Compliance`, `Delete Fraud`).
+   */
+  readonly resourceRecordKey: string;
   /** The fields the request set. Empty for a delete. */
   readonly changes: Readonly<Record<string, unknown>>;
 }
@@ -42,6 +47,26 @@ export const defaultEventTypes: EventTypeClassifier = change =>
   change.action !== 'delete' && Object.entries(change.changes).some(([name, value]) => name.endsWith('Status') && value === 'Canceled')
     ? ['Canceled']
     : [];
+
+/**
+ * A deployment's own event types (RCP-49): `EntityEventTypes` is open, so a provider may name kinds of event the
+ * standard does not. `classify` names the types of each change; `values` are the local values it may name, which the
+ * server advertises in the lookup.
+ */
+export interface LocalEventTypes {
+  readonly classify: EventTypeClassifier;
+  readonly values: ReadonlyArray<string>;
+}
+
+/**
+ * The reference server's classifier with a deployment's own added: the types either names, once each. Only standard
+ * values and the declared local ones are kept, so the log never carries a value the lookup does not advertise.
+ */
+export const withLocalEventTypes = (local: LocalEventTypes | undefined, standardValues: ReadonlyArray<string>): EventTypeClassifier => {
+  if (local === undefined) return defaultEventTypes;
+  const allowed = new Set([...standardValues, ...local.values]);
+  return change => [...new Set([...defaultEventTypes(change), ...local.classify(change)])].filter(type => allowed.has(type));
+};
 
 /** Configuration for the EntityEvent DAL decorator. */
 export interface EntityEventConfig {
@@ -80,7 +105,7 @@ export const createEntityEventDal = (inner: DataAccessLayer, writer: EntityEvent
   ): Promise<void> => {
     const url = config.includeResourceRecordUrl ? buildResourceRecordUrl(config.baseUrl, resourceName, key) : undefined;
     if (config.eventTypes === undefined) await writer.writeEvent(resourceName, key, url);
-    else await writer.writeEvent(resourceName, key, url, config.eventTypes({ action, resourceName, changes }));
+    else await writer.writeEvent(resourceName, key, url, config.eventTypes({ action, resourceName, resourceRecordKey: key, changes }));
     config.onEvent?.();
   };
 

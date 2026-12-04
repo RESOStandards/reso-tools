@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ServerConfig, SubscriptionSettings } from '../src/config.js';
-import { type AppInstance, createApp, loadConfig } from '../src/index.js';
+import { type AppInstance, type CreateAppOptions, type LocalEventTypes, createApp, loadConfig } from '../src/index.js';
 import { HEADER_ID, HEADER_SIGNATURE, HEADER_TIMESTAMP, sign } from '../src/subscriptions/signing.js';
 import { METADATA_PATH, defaultSettings } from './helpers/subscription-harness.js';
 import { type WebhookReceiver, startReceiver } from './helpers/webhook-receiver.js';
@@ -31,7 +31,8 @@ afterEach(async () => {
 const serve = async (
   settings: Partial<SubscriptionSettings> = {},
   overrides: Partial<ServerConfig> = {},
-  existingDb?: string
+  existingDb?: string,
+  appOptions: Pick<CreateAppOptions, 'localEventTypes'> = {}
 ): Promise<Running> => {
   const dir = existingDb === undefined ? await mkdtemp(join(tmpdir(), 'ref-server-subscriptions-')) : undefined;
   const dbPath = existingDb ?? join(dir ?? '', 'test.db');
@@ -49,7 +50,10 @@ const serve = async (
     subscriptions: { ...defaultSettings, ...settings },
     ...overrides
   });
-  const instance = await createApp({ config });
+  const instance = await createApp({ config, ...appOptions }).catch(async (error: unknown) => {
+    if (dir !== undefined) await rm(dir, { recursive: true, force: true });
+    throw error;
+  });
   const server = instance.app.listen(0, '127.0.0.1');
   await new Promise<void>(done => server.once('listening', () => done()));
   const running: Running = {
@@ -211,6 +215,76 @@ describe('EventTypes over OData (Sections 2.2 and 2.3)', () => {
       `/EntityEvent?$filter=${encodeURIComponent("EventTypes/any(EventType: EventType eq 'Canceled')")}`
     );
     expect((alone.body.value as ReadonlyArray<EventRow>).map(event => event.EntityEventSequence)).toEqual([start + 1, start + 3]);
+  });
+
+  it("names a deployment's own event types beside the standard ones, and advertises them as local values", async () => {
+    const SCHEDULED = 'Open House Scheduled';
+    const localEventTypes: LocalEventTypes = {
+      values: [SCHEDULED],
+      // 'Undeclared' is not in values, so the server drops it: the log never carries a value the lookup does not list.
+      classify: change => (change.action === 'create' && change.resourceName === 'OpenHouse' ? [SCHEDULED, 'Undeclared'] : [])
+    };
+    const { base } = await serve({}, {}, undefined, { localEventTypes });
+
+    const lookups = await call(base, 'GET', "/Lookup?$filter=LookupName eq 'EntityEventTypes'&$orderby=LookupValue");
+    expect(
+      (lookups.body.value as ReadonlyArray<Record<string, unknown>>).map(row => [
+        row.LookupValue,
+        row.StandardLookupValue,
+        row.LegacyODataValue
+      ])
+    ).toEqual([
+      ['Canceled', 'Canceled', 'Canceled'],
+      ['Delete Compliance', 'Delete Compliance', 'DeleteCompliance'],
+      ['Delete Fraud', 'Delete Fraud', 'DeleteFraud'],
+      [SCHEDULED, null, 'OpenHouseScheduled']
+    ]);
+
+    const start = await latest(base);
+    await addOpenHouse(base, 'Canceled'); // start + 1: created canceled
+    const created = await call(base, 'POST', '/OpenHouse', { OpenHouseStatus: 'Active' }); // start + 2
+    expect(created.status).toBe(201);
+    const cancel = await call(base, 'PATCH', `/OpenHouse('${String(created.body.OpenHouseKey)}')`, { OpenHouseStatus: 'Canceled' }); // start + 3
+    expect(cancel.status).toBeLessThan(300);
+
+    expect((await eventsAfter(base, start)).map(event => event.EventTypes)).toEqual([['Canceled', SCHEDULED], [SCHEDULED], ['Canceled']]);
+
+    const scheduled = await call(
+      base,
+      'GET',
+      `/EntityEvent?$filter=${encodeURIComponent(`EntityEventSequence gt ${start} and EventTypes/any(EventType: EventType eq '${SCHEDULED}')`)}`
+    );
+    expect((scheduled.body.value as ReadonlyArray<EventRow>).map(event => event.EntityEventSequence)).toEqual([start + 1, start + 2]);
+  });
+
+  it('refuses a local event type that is not an OData identifier in enum-type mode', async () => {
+    const localEventTypes: LocalEventTypes = { values: ['Open House Scheduled'], classify: () => [] };
+    await expect(serve({}, { enumMode: 'enum-type' }, undefined, { localEventTypes })).rejects.toThrow(/OData identifiers/);
+  });
+
+  it("gives a deployment's classifier the key of the record, so it can name why a record was deleted", async () => {
+    const removedForCompliance = new Set<string>();
+    const localEventTypes: LocalEventTypes = {
+      values: [],
+      classify: change =>
+        change.action === 'delete' && removedForCompliance.has(`${change.resourceName}/${change.resourceRecordKey}`)
+          ? ['Delete Compliance']
+          : []
+    };
+    const { base } = await serve({}, {}, undefined, { localEventTypes });
+    const keys = await Promise.all(
+      ['Active', 'Active'].map(async status =>
+        String((await call(base, 'POST', '/OpenHouse', { OpenHouseStatus: status })).body.OpenHouseKey)
+      )
+    );
+    const start = await latest(base);
+    removedForCompliance.add(`OpenHouse/${keys[0]}`);
+    for (const key of keys) expect((await call(base, 'DELETE', `/OpenHouse('${key}')`)).status).toBe(204);
+
+    expect((await eventsAfter(base, start)).map(event => [event.ResourceRecordKey, event.EventTypes])).toEqual([
+      [keys[0], ['Delete Compliance']],
+      [keys[1], []]
+    ]);
   });
 
   it('adds the EventTypes column to a database that was set up before the field existed', async () => {
