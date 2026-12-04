@@ -9,7 +9,7 @@ import { loadConfig } from './config.js';
 import type { ServerConfig } from './config.js';
 import type { DataAccessLayer } from './db/data-access.js';
 import type { CompactionRunner } from './db/entity-event-compaction.js';
-import { createEntityEventDal } from './db/entity-event-dal.js';
+import { type LocalEventTypes, createEntityEventDal, withLocalEventTypes } from './db/entity-event-dal.js';
 import { createSwaggerRouter } from './docs/swagger.js';
 import { generateEdmx } from './metadata/edmx-generator.js';
 import { getFieldsForResource, getKeyFieldForResource, getLookupsForType, isEnumType, loadMetadata } from './metadata/loader.js';
@@ -19,6 +19,18 @@ import { resolveBaseUrl } from './odata/base-url.js';
 import { createODataRouter } from './odata/router.js';
 import { describeProxyFailure, proxyFailureLogLine } from './proxy-failure.js';
 import { MAX_PROXY_REDIRECTS, createProxyPolicy, isRedirect, parseServiceRoots, redirectedMethod } from './proxy-policy.js';
+import { type Subscriptions, createSubscriptions } from './subscriptions/index.js';
+import {
+  ENTITY_EVENT,
+  EVENT_TYPES_FIELD,
+  STANDARD_EVENT_TYPES,
+  SUBSCRIPTION_KEY,
+  SUBSCRIPTION_RESOURCE,
+  SUBSCRIPTION_STORED_FIELDS,
+  withEventTypes,
+  withSubscriptionResource
+} from './subscriptions/metadata.js';
+import type { KeyProvider } from './subscriptions/secret-cipher.js';
 
 /** Options for creating the server app. */
 export interface CreateAppOptions {
@@ -26,7 +38,21 @@ export interface CreateAppOptions {
   readonly config: ServerConfig;
   /** Path to built UI assets to serve as SPA. When set, serves static files and SPA fallback. */
   readonly uiDistPath?: string;
+  /**
+   * The keys that protect the signing secrets of EntityEvent subscriptions, in place of the key from the settings:
+   * for a host that keeps its keys in a key management service (see `createKmsKeyProvider`).
+   */
+  readonly subscriptionKeyProvider?: KeyProvider;
+  /**
+   * A deployment's own event types, beside the standard ones (RCP-49, Section 2.2): the server advertises the values in
+   * the `EntityEventTypes` lookup and writes each event with the types the classifier names. Used only when
+   * subscriptions are on.
+   */
+  readonly localEventTypes?: LocalEventTypes;
 }
+
+/** An OData identifier: what an enumeration member is named in enum-type mode. */
+const ODATA_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Result of creating the server app. */
 export interface AppInstance {
@@ -43,6 +69,11 @@ export interface AppInstance {
   readonly allowServiceRoot: (root: string) => void;
   /** Stop allowing a service root, as when the host's connection to it is removed. */
   readonly forgetServiceRoot: (root: string) => void;
+  /**
+   * EntityEvent subscriptions (RCP-49), when `entityEventSubscriptions` is on: the rules, the store, the delivery
+   * queue and the worker, for a host or a test that drives delivery itself.
+   */
+  readonly subscriptions?: Subscriptions;
 }
 
 /** Creates the RESO Reference Server Express app without starting it. */
@@ -61,7 +92,15 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   }
 
   // Load metadata
-  const metadata = await loadMetadata(config.metadataPath);
+  // With subscriptions on, the EntityEvent Resource also has the EventTypes field and its lookup (RCP-49, Section 2.2).
+  const loadedMetadata = await loadMetadata(config.metadataPath);
+  const localEventTypeValues = options.localEventTypes?.values ?? [];
+  const badLocalValues = config.enumMode === 'enum-type' ? localEventTypeValues.filter(value => !ODATA_IDENTIFIER.test(value)) : [];
+  if (badLocalValues.length > 0) {
+    throw new Error(`Local event types must be OData identifiers in enum-type mode: ${badLocalValues.join(', ')}`);
+  }
+  const metadata = config.entityEventSubscriptions ? withEventTypes(loadedMetadata, localEventTypeValues) : loadedMetadata;
+  console.log(`  EntityEvent subscriptions: ${config.entityEventSubscriptions ? 'enabled' : 'disabled'}`);
   console.log(`Loaded RESO metadata v${metadata.version}: ${metadata.fields.length} fields, ${metadata.lookups.length} lookups`);
 
   // Build active resource list — include Lookup in string enum mode, EntityEvent when enabled
@@ -90,6 +129,24 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     console.log(`  Not serving ${resource}: the metadata defines no fields for it.`);
   }
 
+  // Subscriptions need the EntityEvent Resource to be served, with fields in the metadata.
+  const subscriptionsOn = config.entityEventSubscriptions && servedResources.includes(ENTITY_EVENT);
+  // What the database is set up with: the served resources, and the table subscriptions are kept in. That table has
+  // fields no client sees (the owner, the secrets), so it is not built from the served metadata.
+  const schemaSpecs = subscriptionsOn
+    ? [...resourceSpecs, { resourceName: SUBSCRIPTION_RESOURCE, keyField: SUBSCRIPTION_KEY, fields: SUBSCRIPTION_STORED_FIELDS }]
+    : resourceSpecs;
+  // Whoever wants to hear of a new event without polling for it. The delivery loop is added once it exists.
+  const eventListeners = new Set<() => void>();
+  const eventTypeOptions = subscriptionsOn
+    ? {
+        eventTypes: withLocalEventTypes(options.localEventTypes, STANDARD_EVENT_TYPES),
+        onEvent: (): void => {
+          for (const heard of eventListeners) heard();
+        }
+      }
+    : {};
+
   // Create data access layer based on configured backend
   let dal: DataAccessLayer;
   let compactionRunner: CompactionRunner | undefined;
@@ -105,7 +162,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     await client.connect();
     const db = client.db();
 
-    const mongoSpecs = resourceSpecs.map(spec => ({
+    const mongoSpecs = schemaSpecs.map(spec => ({
       resourceName: spec.resourceName,
       keyField: spec.keyField,
       hasResourceRecordKey: spec.fields.some(f => f.fieldName === 'ResourceRecordKey')
@@ -127,7 +184,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       const { createMongoCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createMongoEntityEventWriter(db), {
         baseUrl: config.baseUrl,
-        includeResourceRecordUrl: config.entityEventResourceRecordUrl
+        includeResourceRecordUrl: config.entityEventResourceRecordUrl,
+        ...eventTypeOptions
       });
       compactionRunner = createMongoCompactionRunner(db);
     }
@@ -139,9 +197,17 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
 
     const sqliteDb = createSqliteDb(config.sqliteDbPath);
     if (!config.productionInstance) {
-      const ddl = generateSqliteSchema(resourceSpecs);
+      const ddl = generateSqliteSchema(schemaSpecs);
       for (const stmt of ddl) {
         sqliteDb.exec(stmt);
+      }
+      // A database file from before EventTypes existed has an EntityEvent table without the column: add it.
+      const tableInfo: unknown = sqliteDb.pragma('table_info("EntityEvent")');
+      const eventColumns = (Array.isArray(tableInfo) ? tableInfo : []).flatMap((column: unknown) =>
+        typeof column === 'object' && column !== null && 'name' in column && typeof column.name === 'string' ? [column.name] : []
+      );
+      if (subscriptionsOn && eventColumns.length > 0 && !eventColumns.includes(EVENT_TYPES_FIELD)) {
+        sqliteDb.exec(`ALTER TABLE "EntityEvent" ADD COLUMN "${EVENT_TYPES_FIELD}" TEXT`);
       }
       console.log(`SQLite schema initialized (${ddl.length} statements).`);
     } else {
@@ -157,7 +223,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       const { createSqliteCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createSqliteEntityEventWriter(sqliteDb), {
         baseUrl: config.baseUrl,
-        includeResourceRecordUrl: config.entityEventResourceRecordUrl
+        includeResourceRecordUrl: config.entityEventResourceRecordUrl,
+        ...eventTypeOptions
       });
       compactionRunner = createSqliteCompactionRunner(sqliteDb);
     }
@@ -170,9 +237,13 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
 
     const pool = createPool(config.databaseUrl);
     if (!config.productionInstance) {
-      const ddl = generateSchema(resourceSpecs);
+      const ddl = generateSchema(schemaSpecs);
       console.log(`Running migrations for ${resourceSpecs.length} resources...`);
-      await runMigrations(pool, ddl);
+      await runMigrations(pool, [
+        ...ddl,
+        // A database from before EventTypes existed has an EntityEvent table without the column: add it.
+        ...(subscriptionsOn ? [`ALTER TABLE "EntityEvent" ADD COLUMN IF NOT EXISTS "${EVENT_TYPES_FIELD}" JSONB`] : [])
+      ]);
       console.log('Database migrations complete.');
     } else {
       console.log('Database migrations skipped (production instance).');
@@ -187,7 +258,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       const { createPostgresCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createPostgresEntityEventWriter(pool), {
         baseUrl: config.baseUrl,
-        includeResourceRecordUrl: config.entityEventResourceRecordUrl
+        includeResourceRecordUrl: config.entityEventResourceRecordUrl,
+        ...eventTypeOptions
       });
       compactionRunner = createPostgresCompactionRunner(pool);
     }
@@ -213,10 +285,14 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   const authConfig = loadAuthConfig();
 
   // Generate EDMX metadata
-  const edmxXml = generateEdmx(metadata, servedResources, config.enumMode);
+  // With subscriptions on, $metadata, the OpenAPI document and the service document also describe the
+  // EntityEventSubscription Resource, by the fields a client sees.
+  const describedMetadata = subscriptionsOn ? withSubscriptionResource(metadata, 'served') : metadata;
+  const describedResources = subscriptionsOn ? [...servedResources, SUBSCRIPTION_RESOURCE] : servedResources;
+  const edmxXml = generateEdmx(describedMetadata, describedResources, config.enumMode);
 
   // Generate OpenAPI spec
-  const openApiSpec = generateOpenApiSpec(metadata, servedResources, config.baseUrl);
+  const openApiSpec = generateOpenApiSpec(describedMetadata, describedResources, config.baseUrl);
 
   // Build Express app
   const app = express();
@@ -258,7 +334,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     }
     res.json({
       '@odata.context': `${resolveBaseUrl(req, config.baseUrlOverride)}/$metadata`,
-      value: servedResources.map(name => ({
+      value: describedResources.map(name => ({
         name,
         kind: 'EntitySet',
         url: name
@@ -285,6 +361,47 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       }
       next();
     });
+  }
+
+  // EntityEvent subscriptions (RCP-49): their own routes, ahead of the generic ones, because their rules are not the
+  // generic create, update and delete. The generic router never registers the resource.
+  const eventFields = getFieldsForResource(metadata, ENTITY_EVENT);
+  const subscriptions = subscriptionsOn
+    ? await createSubscriptions({
+        dal,
+        eventContext: {
+          resource: ENTITY_EVENT,
+          keyField: getKeyFieldForResource(ENTITY_EVENT),
+          fields: eventFields,
+          navigationBindings: []
+        },
+        settings: config.subscriptions,
+        auth: authConfig,
+        baseUrlOverride: config.baseUrlOverride,
+        metadataVersion: metadata.version,
+        ...(options.subscriptionKeyProvider && { keyProvider: options.subscriptionKeyProvider })
+      })
+    : undefined;
+  // A subscription belongs to the client whose token created it. With authorization off, every caller is one shared
+  // client and could read, change and delete every subscription, so that is allowed only on a development server.
+  if (subscriptions && !authConfig.authRequired && !config.subscriptions.development) {
+    void subscriptions.stop();
+    cleanupFn();
+    throw new Error(
+      'ENTITY_EVENT_SUBSCRIPTIONS=true needs AUTH_REQUIRED=true, so that each subscription has an owner. A development or test server can set SUBSCRIPTION_DEVELOPMENT=true instead.'
+    );
+  }
+  if (subscriptions) {
+    eventListeners.add(subscriptions.notify);
+    if (!subscriptions.protectsSecrets) {
+      console.warn('  No SUBSCRIPTION_SECRET_KEY: subscriptions with a CallbackUrl are refused. Subscriptions that are read still work.');
+    }
+    if (config.subscriptions.development) console.warn('  WARNING: SUBSCRIPTION_DEVELOPMENT=true: this is not a production configuration.');
+    if (config.subscriptions.testCallbackOrigins.length > 0) {
+      console.warn(`  WARNING: test-only callback origins are allowed: ${config.subscriptions.testCallbackOrigins.join(', ')}`);
+    }
+    app.use(subscriptions.router);
+    if (config.subscriptions.runWorker) subscriptions.start();
   }
 
   // OData CRUD + collection routes (using DAL instead of direct pool access)
@@ -477,13 +594,16 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
 
   const cleanup = (): void => {
     if (compactionTimer) clearInterval(compactionTimer);
-    cleanupFn();
+    // The delivery loop ends its pass before the database is closed under it.
+    if (subscriptions) void subscriptions.stop().then(cleanupFn, cleanupFn);
+    else cleanupFn();
   };
 
   return {
     app,
     dal,
     cleanup,
+    ...(subscriptions && { subscriptions }),
     allowServiceRoot: root => proxyPolicy.allow(root),
     forgetServiceRoot: root => proxyPolicy.forget(root)
   };
@@ -498,6 +618,11 @@ export const startServer = (app: express.Express, config: ServerConfig): Server 
     console.log(`  Metadata: ${config.baseUrl}/$metadata`);
     console.log(`  Health:   ${config.baseUrl}/health`);
   });
+
+// Protecting the signing secrets of EntityEvent subscriptions: the provider interface a host can implement, and the
+// two providers this package has (a key from the settings, and envelope encryption with a key management service).
+export { createEnvironmentKeyProvider, createKmsKeyProvider } from './subscriptions/secret-cipher.js';
+export type { EncryptionKey, KeyManagementService, KeyProvider } from './subscriptions/secret-cipher.js';
 
 // Re-export config types and loader for consumers
 export { loadConfig } from './config.js';
@@ -517,6 +642,7 @@ export { reconcileLookups } from './metadata/lookup-reconciler.js';
 // its Lookup rows in line with the metadata after the first seeding (the seeder fills only an empty table).
 export { buildLookupRecords } from './metadata/lookup-seeder.js';
 export type { DataAccessLayer, ResourceContext } from './db/data-access.js';
+export type { EventTypeClassifier, LocalEventTypes, RecordChange } from './db/entity-event-dal.js';
 // The DAL takes a ResourceContext for every call, so a host writing through it needs to build one from the same metadata
 // file the server loaded: for example a job that loads records into a production instance's database.
 export { loadMetadata } from './metadata/loader.js';
