@@ -117,7 +117,7 @@ docker compose --profile seed up seed   # or: --profile mongodb --profile seed-m
 ```
 reso-reference-server/
 ├── src/             # Node/Express/TypeScript OData server source
-├── tests/           # Vitest test suite (620 tests)
+├── tests/           # Vitest test suite (623 tests)
 ├── compliance/      # RESO compliance test infrastructure (Docker)
 ├── docker-compose.yml
 └── CLAUDE.md        # Coding conventions
@@ -204,7 +204,13 @@ What it adds:
 - **`EventTypes` in the EntityEvent Resource**, a string collection with the `EntityEventTypes` lookup, and `$filter`
   on it: `EventTypes/any(EventType: EventType eq 'Canceled')`. In this first phase the server assigns one type: an
   event is Canceled when the request set a status field to Canceled, and has no type otherwise. That rule is this
-  server's own. Delete Compliance and Delete Fraud are in the lookup and are not assigned yet: that is phase 2.
+  server's own. Delete Compliance and Delete Fraud are in the lookup, and the server does not assign them on its own:
+  a request does not say why a record was removed. A host that embeds the server can, with local event types.
+- **Local event types**, for a host that embeds the server: `createApp({ config, localEventTypes })` takes a classifier
+  and the local values it may name. The classifier is given each change (`action`, `resourceName`,
+  `resourceRecordKey` and the fields the request set) and returns the types of its event, standard or local. The
+  server lists the local values in the `EntityEventTypes` lookup with no StandardLookupValue, and drops any value the
+  classifier names that the lookup does not list. In enum-type mode a local value must be an OData identifier.
 - **The EntityEventSubscription Resource**: `POST`, `GET`, `PATCH` and `DELETE` with the Add/Edit responses. `ActiveYN`
   starts and stops a subscription. A subscription is visible only to the client whose token created it.
 - **ETags and `If-Match`** on these routes: the ETag is the subscription's version, the same in every response for
@@ -429,7 +435,7 @@ git clone https://github.com/RESOStandards/reso-tools.git
 cd reso-tools/reso-reference-server
 npm install    # preinstall builds sibling deps if their dist/ is missing
 npm run build
-npm test       # 620 tests
+npm test       # 623 tests
 npm run dev    # tsc --watch
 npm start      # node dist/index.js
 ```
