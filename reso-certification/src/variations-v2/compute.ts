@@ -35,9 +35,12 @@ const {
   normalizeDataElementName,
   classifySuggestionStrategy,
   getDDWikiUrl,
-  prepareResults
+  prepareResults,
+  getRelatedElementWarnings,
+  prepareWarnings
 } = legacyVariations;
 import type { Bucketed, BucketedVariations, PreparedVariations, VariationEntry } from '@reso-standards/reso-common';
+import type { VariationWarning } from '../variations/service.js';
 const { distance } = require('fastest-levenshtein');
 
 type Json = Record<string, unknown>;
@@ -63,6 +66,8 @@ interface Accumulator {
   legacyODataValues: Json[];
   expansions: Json[];
   complexTypes: Json[];
+  /** Related elements of met suggestions that the provider does not declare. Never variations. */
+  warnings: Json[];
 }
 
 /**
@@ -138,19 +143,48 @@ const machineMatch = (
   collection.push(...(exacts.length ? exacts : produced));
 };
 
+/** The provider's element a suggestion-set is for, as a warning names it. */
+type WarnedElement = Readonly<{ level: 'resource' | 'field' | 'lookup' } & Record<string, unknown>>;
+
+/** What the related-element check reads, and where its warnings go. */
+interface RelatedCheck {
+  readonly element: WarnedElement;
+  readonly ctx: Pick<Ctx, 'metadataReportMap' | 'standardMetadataMap' | 'out'>;
+}
+
 /**
  * Emit a suggestion-set unless any one suggestion's target is already present
  * (entry-level any-one suppression). `present` decides satisfaction; `emit`
  * maps each surviving suggestion to its output shape.
+ *
+ * A met suggestion is then checked for its related element (the legacy helper, so both
+ * matchers warn alike). That check only ever adds a warning: it reads `present` again and
+ * never touches `collection`, so what is a variation is decided exactly as before.
  */
 const emitSuggestionsUnlessSatisfied = (
   suggestions: ReadonlyArray<Json>,
   present: (s: Json) => boolean,
   emit: (s: Json) => Json[],
-  collection: Json[]
+  collection: Json[],
+  related: RelatedCheck
 ): void => {
   const satisfied = suggestions.some(present) ?? false;
-  if (!satisfied) collection.push(...suggestions.flatMap(emit));
+  if (!satisfied) {
+    collection.push(...suggestions.flatMap(emit));
+    return;
+  }
+  const { metadataReportMap, standardMetadataMap, out } = related.ctx;
+  out.warnings.push(
+    ...suggestions.filter(present).flatMap((suggestion): Json[] =>
+      getRelatedElementWarnings({
+        element: related.element,
+        suggestion,
+        metadataReportMap,
+        standardMetadataMap,
+        isLookupTargetPresent: (s: Json) => isSuggestedLookupTargetPresent(metadataReportMap, s)
+      })
+    )
+  );
 };
 
 /**
@@ -206,8 +240,23 @@ export const computeVariationsV2 = ({
   applyIntEnumFix = true,
   currentMajor,
   applyVersionBucketing = true
-}: ComputeInput): { description: string; version: string; fuzziness: number; variations: PreparedVariations | BucketedVariations } => {
-  const out: Accumulator = { resources: [], fields: [], lookupValues: [], legacyODataValues: [], expansions: [], complexTypes: [] };
+}: ComputeInput): {
+  description: string;
+  version: string;
+  fuzziness: number;
+  variations: PreparedVariations | BucketedVariations;
+  /** Present only when a met suggestion names a related element the provider does not declare. Never a failure. */
+  warnings?: ReadonlyArray<VariationWarning>;
+} => {
+  const out: Accumulator = {
+    resources: [],
+    fields: [],
+    lookupValues: [],
+    legacyODataValues: [],
+    expansions: [],
+    complexTypes: [],
+    warnings: []
+  };
 
   const { metadataMap: standardMetadataMap = {} } = buildMetadataMap(referenceMetadata);
   const { metadataMap: metadataReportMap = {} } = buildMetadataMap(metadataReportJson);
@@ -220,14 +269,19 @@ export const computeVariationsV2 = ({
   // `prepareResults` arrives through an untyped require (this file uses the legacy
   // helpers on purpose, to keep parity risk localized), so it returns `any`. Anchor
   // it to the shared type here or nothing downstream is actually checked.
-  const prepared: PreparedVariations = prepareResults(out);
+  // `warnings` is taken out first: the accumulator's other keys are the matcher's buckets, and only they are grouped.
+  const { warnings: relatedWarnings, ...buckets } = out;
+  const prepared: PreparedVariations = prepareResults(buckets);
+  const warnings: ReadonlyArray<VariationWarning> = prepareWarnings(relatedWarnings);
   const variations = applyVersionBucketing ? bucketEnforcement(prepared, currentMajor ?? Math.floor(Number.parseFloat(version))) : prepared;
 
   return {
     description: 'Data Dictionary Variations Report',
     version,
     fuzziness: Number.parseFloat(String(fuzziness)),
-    variations
+    variations,
+    // Additive, and only present when there is something to say: an existing reader sees the same report.
+    ...(warnings.length > 0 ? { warnings } : {})
   };
 };
 
@@ -268,7 +322,8 @@ const resolveResource = (resourceName: string, ctx: Ctx): void => {
           ...rest
         }
       ],
-      out.resources
+      out.resources,
+      { element: { level: 'resource', resourceName }, ctx }
     );
     return;
   }
@@ -341,7 +396,8 @@ const resolveField = (resourceName: string, fieldName: string, ctx: Ctx): void =
           ...rest
         }
       ],
-      collection
+      collection,
+      { element: { level: 'field', resourceName, fieldName }, ctx }
     );
     return;
   }
@@ -421,7 +477,8 @@ const resolveLookupsAndLegacy = (resourceName: string, fieldName: string, ctx: C
             ...rest
           }
         ],
-        out.lookupValues
+        out.lookupValues,
+        { element: { level: 'lookup', resourceName, fieldName, lookupValue }, ctx }
       );
     } else if (!isStandardLookupValue) {
       machineMatch(
@@ -489,7 +546,8 @@ const resolveLookupsAndLegacy = (resourceName: string, fieldName: string, ctx: C
             ...rest
           }
         ],
-        out.legacyODataValues
+        out.legacyODataValues,
+        { element: { level: 'lookup', resourceName, fieldName, legacyODataValue }, ctx }
       );
     } else if (!isStandardLegacyODataValue) {
       machineMatch(
