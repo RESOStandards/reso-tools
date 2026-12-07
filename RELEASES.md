@@ -28,6 +28,8 @@
   together with `PropertyType = Land`. A suggestion is met by its suggested element, as before.
 - When the related element of a met suggestion is not declared in the metadata, a variations report now lists it
   under `warnings`, naming the related resource, field and value. `find-variations` and `rcf` print each one.
+- **A Data Dictionary run** says how many there are in the summary of its variations step and, when it writes
+  `variations-report.json`, lists them there under `warnings`.
 - **A warning is never a variation and never changes a result.** Related elements are not part of the certification
   testing rules. `warnings` is a new field beside `variations`, present only when there is one, and every other
   field of the report is as it was.
