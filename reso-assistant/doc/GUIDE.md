@@ -67,7 +67,8 @@ Signed out.
 
 ![The RESO Assistant in a terminal](assistant-cli.svg)
 
-The sign-in is held in memory only and ends when the shell does. In the shell, `/new` starts a new conversation and
+Answers are drawn for the terminal: tables as aligned columns, lists bulleted and links with their addresses. The
+sign-in is held in memory only and ends when the shell does. In the shell, `/new` starts a new conversation and
 `/whoami` shows who is signed in. To ask one question from a script, use `reso-cert ask`. Both are described in the
 [command line reference](../reso-certification/).
 
