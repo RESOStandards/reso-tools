@@ -9,12 +9,16 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig, SubscriptionSettings } from '../src/config.js';
 import { type AppInstance, type CreateAppOptions, type LocalEventTypes, createApp, loadConfig } from '../src/index.js';
 import { HEADER_ID, HEADER_SIGNATURE, HEADER_TIMESTAMP, sign } from '../src/subscriptions/signing.js';
 import { METADATA_PATH, defaultSettings } from './helpers/subscription-harness.js';
 import { type WebhookReceiver, startReceiver } from './helpers/webhook-receiver.js';
+
+// Every test here starts a whole reference server, seeding its lookups and events, and on CI's slower runners one took
+// 6.2 s against vitest's 5 s default (2026-12-07). A limit sized for that work, not a delay: nothing here waits on a clock.
+vi.setConfig({ testTimeout: 30_000 });
 
 interface Running {
   readonly base: string;
