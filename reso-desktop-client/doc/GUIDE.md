@@ -239,7 +239,7 @@ and lists the sources for every answer. It shows once your account has access: t
 members, and access is requested at dev+assistant@reso.org.
 
 The [RESO Assistant guide](../reso-assistant/) covers asking, reading an answer, follow-ups, reactions and questions to
-try, in this app, on the web, from the command line and from your AI client.
+try, in this app, on the web and from the command line.
 
 ## Diagnostic Logging
 
