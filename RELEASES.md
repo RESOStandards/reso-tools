@@ -17,6 +17,8 @@
   piped or with `NO_COLOR`. `reso-cert ask --markdown` prints the Markdown as the Assistant wrote it.
 - **Progress is one line that updates in place** at a terminal and is cleared when the answer prints, as on the web.
   Piped or redirected, each status is still its own line.
+- **`ask --trail` and the shell's `/trail on`** ask for the trail, a way of answering being tested, on a question; the
+  Assistant honors it only for an account it admits to the test.
 - **`ask` and `shell` find the Assistant at its own address**, `https://assistant.reso.org/api`, with nothing to set.
   `--origin` or `RESO_ASSISTANT_ORIGIN` still points them elsewhere, such as a local Assistant.
 

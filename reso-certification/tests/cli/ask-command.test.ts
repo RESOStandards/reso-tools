@@ -98,6 +98,17 @@ describe('asking', () => {
     expect(url).toBe('https://assistant.example.org/api/ask');
     expect(JSON.parse(String(init?.body))).toEqual({ question: 'And 2.0?', history: [{ question: 'What is current?', answer: '2.1' }] });
   });
+
+  it('asks for the trail, or for none, only when told to', async () => {
+    const bodyFor = async (trail?: boolean) => {
+      const fetch = stub(ndjson([lines({ type: 'result', status: 200, body: ANSWER })]));
+      await runAsk({ question: 'q', ...(trail === undefined ? {} : { trail }), env: ENV, fetch });
+      return JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as { options?: unknown };
+    };
+    expect((await bodyFor(true)).options).toEqual({ trail: true });
+    expect((await bodyFor(false)).options).toEqual({ trail: false });
+    expect((await bodyFor()).options).toBeUndefined();
+  });
 });
 
 describe('refusals', () => {

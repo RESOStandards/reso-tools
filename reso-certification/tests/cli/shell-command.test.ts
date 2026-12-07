@@ -189,6 +189,22 @@ describe('signing in and asking', () => {
     expect(seen).toEqual([`Bearer ${ACCESS}`]);
   });
 
+  it('asks for the trail, or for none, on the questions after /trail on or /trail off, and nothing before', async () => {
+    const sent: unknown[] = [];
+    const { fetch } = services({
+      ask: call => {
+        sent.push((call.body as { options?: unknown }).options);
+        return json(200, answerTo((call.body as { question: string }).question));
+      }
+    });
+    const term = scripted([EMAIL, CODE, 'First', '/trail on', 'Second', '/trail off', 'Third', '/trail', '/trail maybe']);
+    await runShell({ io: term.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch });
+    expect(sent).toEqual([undefined, { trail: true }, { trail: false }]);
+    expect(term.noted).toContain('Questions now ask for the trail. It runs where your account may use it.');
+    expect(term.noted).toContain('Questions ask for no trail.');
+    expect(term.noted).toContain('Type /trail on or /trail off.');
+  });
+
   it('skips the address prompt when one was given', async () => {
     const { fetch } = services();
     const term = scripted([CODE, '/exit']);

@@ -648,6 +648,7 @@ reso-cert ask --json "What is the format of the variations report?"
 | `--url <url>` | The Cert API origin, which issues a token for your client credentials. Default: taken from `TOKEN_URI`. |
 | `--json` | Print the answer, its sources and any unconfirmed statements as one JSON object, for scripts. |
 | `--markdown` | Print the answer as the Markdown the Assistant wrote, for a file or a page. |
+| `--trail`, `--no-trail` | Ask for the trail, a way of answering being tested, or for none, on this question. The Assistant honors it only for an account it admits to the test, and answers anyone else as it would anyway. |
 | `--quiet` | Leave out the progress lines. |
 
 - **Progress** goes to stderr while the Assistant works, each line once. **The answer** goes to stdout, followed by any
@@ -696,6 +697,7 @@ Signed out.
 |---|---|
 | a question | Asks the Assistant, with the last few answered questions so a follow-up is understood |
 | `/new` | Starts a new conversation |
+| `/trail on`, `/trail off` | Asks for the trail, or for none, on the questions that follow, as `ask --trail` does; `/trail` alone says which |
 | `/whoami` | Who is signed in, and whether questions are available |
 | `/help` | The list |
 | `/exit` | Signs out and leaves. `exit`, `quit`, Ctrl-D and Ctrl-C sign out too |

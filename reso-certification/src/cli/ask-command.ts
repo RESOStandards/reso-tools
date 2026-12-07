@@ -33,6 +33,8 @@ export interface AskCommandOptions {
   /** `--url`: the Cert API origin, which mints the token. Without it, the origin of `TOKEN_URI`. */
   readonly url?: string;
   readonly history?: ReadonlyArray<AskTurn>;
+  /** `--trail` or `--no-trail`: ask for the trail, or for none, on this question (honored only where the account may). */
+  readonly trail?: boolean;
   readonly env?: NodeJS.ProcessEnv;
   readonly fetch?: typeof fetch;
   readonly onStatus?: (text: string) => void;
@@ -72,6 +74,7 @@ export const runAsk = async (options: AskCommandOptions): Promise<AskAnswer> => 
     authorization,
     question: options.question,
     ...(options.history === undefined ? {} : { history: options.history }),
+    ...(options.trail === undefined ? {} : { trail: options.trail }),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
     ...(options.onStatus === undefined ? {} : { onStatus: options.onStatus })
   });

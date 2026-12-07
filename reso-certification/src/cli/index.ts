@@ -2364,28 +2364,36 @@ program
   .option('--json', 'Print the answer, its sources and any unconfirmed sections as one JSON object, for scripts')
   .option('--quiet', "Leave out the Assistant's progress lines")
   .option('--markdown', 'Print the answer as the Markdown the Assistant wrote, for a file or a page')
-  .action(async (words: string[], opts: { origin?: string; url?: string; json?: boolean; quiet?: boolean; markdown?: boolean }) => {
-    try {
-      const showProgress = !opts.json && !opts.quiet;
-      const progress = progressLine(process.stderr, maskSecrets);
-      const answer = await runAsk({
-        question: words.join(' '),
-        ...(opts.origin === undefined ? {} : { origin: opts.origin }),
-        ...(opts.url === undefined ? {} : { url: opts.url }),
-        ...(showProgress ? { onStatus: withoutRepeats(progress.show) } : {})
-      }).finally(progress.clear);
-      const text = opts.json
-        ? JSON.stringify(answer, null, 2)
-        : opts.markdown
-          ? renderAnswer(answer)
-          : renderAnswer(answer, { terminal: stdoutTerminal() });
-      console.log(maskSecrets(text));
-      process.exitCode = askExitCode();
-    } catch (error) {
-      console.error('Error:', maskSecrets(error instanceof Error ? error.message : String(error)));
-      process.exitCode = askExitCode(error);
+  .option('--trail', 'Ask for the trail on this question, to test it (honored only where your account may use it)')
+  .option('--no-trail', 'Ask for no trail on this question, to compare')
+  .action(
+    async (
+      words: string[],
+      opts: { origin?: string; url?: string; json?: boolean; quiet?: boolean; markdown?: boolean; trail?: boolean }
+    ) => {
+      try {
+        const showProgress = !opts.json && !opts.quiet;
+        const progress = progressLine(process.stderr, maskSecrets);
+        const answer = await runAsk({
+          question: words.join(' '),
+          ...(opts.origin === undefined ? {} : { origin: opts.origin }),
+          ...(opts.url === undefined ? {} : { url: opts.url }),
+          ...(opts.trail === undefined ? {} : { trail: opts.trail }),
+          ...(showProgress ? { onStatus: withoutRepeats(progress.show) } : {})
+        }).finally(progress.clear);
+        const text = opts.json
+          ? JSON.stringify(answer, null, 2)
+          : opts.markdown
+            ? renderAnswer(answer)
+            : renderAnswer(answer, { terminal: stdoutTerminal() });
+        console.log(maskSecrets(text));
+        process.exitCode = askExitCode();
+      } catch (error) {
+        console.error('Error:', maskSecrets(error instanceof Error ? error.message : String(error)));
+        process.exitCode = askExitCode(error);
+      }
     }
-  });
+  );
 
 // Signing in with the code emailed to you, then asking the Assistant with follow-ups. Anyone who can sign in to
 // certification.reso.org can sign in; asking is for the people the desktop app admits. The session lives in memory
