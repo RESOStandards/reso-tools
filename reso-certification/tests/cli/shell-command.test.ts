@@ -154,6 +154,29 @@ describe('signing in and asking', () => {
     expect(raw.printed[0]).toBe(`${markdown}\n\nSources:\n- Data Dictionary versions`);
   });
 
+  it('shows progress on one line that it clears before the answer, when the terminal can', async () => {
+    const order: string[] = [];
+    const world: World = {
+      ask: () =>
+        new Response(
+          [
+            '{"type":"status","text":"Reading your question"}\n',
+            `${JSON.stringify({ type: 'result', status: 200, body: answerTo('q') })}\n`
+          ].join(''),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/x-ndjson' }
+          }
+        )
+    };
+    const term = scripted([EMAIL, CODE, 'A question?', '/exit']);
+    const status = { show: (text: string) => order.push(`show ${text}`), clear: () => order.push('clear') };
+    const io = { ...term.io, status, print: (text: string) => order.push(`print ${text.split('\n')[0]}`) };
+    await runShell({ io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch: services(world).fetch });
+    expect(order.slice(0, 3)).toEqual(['show Reading your question', 'clear', 'print Answer to: q']);
+    expect(term.noted.some(n => n.startsWith('…'))).toBe(false);
+  });
+
   it('sends the question to the Assistant with the signed-in bearer', async () => {
     const seen: string[] = [];
     const { fetch } = services({
@@ -164,6 +187,22 @@ describe('signing in and asking', () => {
     });
     await runShell({ io: scripted([EMAIL, CODE, 'A question']).io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch });
     expect(seen).toEqual([`Bearer ${ACCESS}`]);
+  });
+
+  it('asks for the trail, or for none, on the questions after /trail on or /trail off, and nothing before', async () => {
+    const sent: unknown[] = [];
+    const { fetch } = services({
+      ask: call => {
+        sent.push((call.body as { options?: unknown }).options);
+        return json(200, answerTo((call.body as { question: string }).question));
+      }
+    });
+    const term = scripted([EMAIL, CODE, 'First', '/trail on', 'Second', '/trail off', 'Third', '/trail', '/trail maybe']);
+    await runShell({ io: term.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch });
+    expect(sent).toEqual([undefined, { trail: true }, { trail: false }]);
+    expect(term.noted).toContain('Questions now ask for the trail. It runs where your account may use it.');
+    expect(term.noted).toContain('Questions ask for no trail.');
+    expect(term.noted).toContain('Type /trail on or /trail off.');
   });
 
   it('skips the address prompt when one was given', async () => {

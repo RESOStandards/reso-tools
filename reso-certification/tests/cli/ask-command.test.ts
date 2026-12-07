@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { askFailure } from '../../src/assistant/ask.js';
 import {
   ASSISTANT_ORIGIN_VARIABLE,
+  DEFAULT_ASSISTANT_ORIGIN,
   askExitCode,
   renderAnswer,
   resolveAssistantOrigin,
@@ -97,6 +98,17 @@ describe('asking', () => {
     expect(url).toBe('https://assistant.example.org/api/ask');
     expect(JSON.parse(String(init?.body))).toEqual({ question: 'And 2.0?', history: [{ question: 'What is current?', answer: '2.1' }] });
   });
+
+  it('asks for the trail, or for none, only when told to', async () => {
+    const bodyFor = async (trail?: boolean) => {
+      const fetch = stub(ndjson([lines({ type: 'result', status: 200, body: ANSWER })]));
+      await runAsk({ question: 'q', ...(trail === undefined ? {} : { trail }), env: ENV, fetch });
+      return JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)) as { options?: unknown };
+    };
+    expect((await bodyFor(true)).options).toEqual({ trail: true });
+    expect((await bodyFor(false)).options).toEqual({ trail: false });
+    expect((await bodyFor()).options).toBeUndefined();
+  });
 });
 
 describe('refusals', () => {
@@ -145,10 +157,14 @@ describe('refusals', () => {
 });
 
 describe('before anything is sent', () => {
-  it('refuses without an address for the Assistant, and makes no request', async () => {
-    const fetch = stub(ndjson([]));
-    await expect(runAsk({ question: 'q', env: { CERT_API_TOKEN: CREDENTIAL }, fetch })).rejects.toThrow(/RESO_ASSISTANT_ORIGIN/);
-    expect(fetch).not.toHaveBeenCalled();
+  it('finds the Assistant at its own address when none is given, and at the one given otherwise', () => {
+    expect(DEFAULT_ASSISTANT_ORIGIN).toBe('https://assistant.reso.org/api');
+    expect(resolveAssistantOrigin({ env: {} })).toBe(DEFAULT_ASSISTANT_ORIGIN);
+    expect(resolveAssistantOrigin({ env: { [ASSISTANT_ORIGIN_VARIABLE]: '  ' } })).toBe(DEFAULT_ASSISTANT_ORIGIN);
+    expect(resolveAssistantOrigin({ env: { [ASSISTANT_ORIGIN_VARIABLE]: ORIGIN } })).toBe(ORIGIN);
+    expect(resolveAssistantOrigin({ origin: 'http://localhost:8790', env: { [ASSISTANT_ORIGIN_VARIABLE]: ORIGIN } })).toBe(
+      'http://localhost:8790'
+    );
   });
 
   it('refuses without a credential, and makes no request', async () => {

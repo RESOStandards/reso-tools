@@ -22,6 +22,7 @@ import {
 import { type SignedInSession, openSignedInSession } from '../sign-in/signed-in-session.js';
 import { renderAnswer, resolveAssistantOrigin, withoutRepeats } from './ask-command.js';
 import { resolveCertApiOrigin } from './cert-api-credential.js';
+import { type ProgressLine, progressLine } from './progress-line.js';
 import { type TerminalOptions, stdoutTerminal } from './terminal-markdown.js';
 
 /** How the shell reads and writes. */
@@ -35,6 +36,9 @@ export interface ShellIo {
   /** How answers are drawn for this terminal, read for each answer so a resized window is followed. Absent, answers
    *  print as the Markdown the Assistant wrote. */
   readonly terminal?: () => TerminalOptions;
+  /** The Assistant's progress as one line rewritten in place and cleared before the answer (progress-line.ts). Absent,
+   *  each status is a note of its own. */
+  readonly status?: ProgressLine;
 }
 
 /** The answered turns sent with a question, most recent last, so a follow-up is read in context. */
@@ -54,6 +58,7 @@ export const SHELL_HELP = [
   "Type a question and press Enter to ask RESO's Assistant. A follow-up is read with the answers before it.",
   '',
   '  /new      Start a new conversation',
+  '  /trail    on or off: ask for the trail, or for none, on the questions that follow (to test it)',
   '  /whoami   Who is signed in, and whether questions are available',
   '  /help     This list',
   '  /exit     Sign out and leave. Ctrl-D and Ctrl-C sign out too.'
@@ -157,7 +162,8 @@ const askOne = async (
   options: ShellOptions,
   session: SignedInSession,
   question: string,
-  history: ReadonlyArray<AskTurn>
+  history: ReadonlyArray<AskTurn>,
+  trail?: boolean
 ): Promise<AskAnswer | undefined> => {
   const { io } = options;
   const permission = mayAsk(await session.check());
@@ -171,10 +177,11 @@ const askOne = async (
       authorization: await session.authorization(),
       question,
       ...(history.length > 0 ? { history } : {}),
-      onStatus: withoutRepeats(text => io.note(`… ${text}`)),
+      ...(trail === undefined ? {} : { trail }),
+      onStatus: withoutRepeats(text => (io.status === undefined ? io.note(`… ${text}`) : io.status.show(text))),
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
       ...(options.signal === undefined ? {} : { signal: options.signal })
-    });
+    }).finally(() => io.status?.clear());
     io.print(renderAnswer(answer, io.terminal === undefined ? {} : { terminal: io.terminal() }));
     return answer;
   } catch (error) {
@@ -190,6 +197,27 @@ const askOne = async (
   }
 };
 
+/** What this session asks for with each question; owned by `converse`, like its turns. */
+interface ShellPrefs {
+  trail?: boolean;
+}
+
+/** What `/trail` says back: what questions now ask for, or how to use it. */
+const trailMessage = (prefs: ShellPrefs, word: string): string => {
+  if (word === 'on') return 'Questions now ask for the trail. It runs where your account may use it.';
+  if (word === 'off') return 'Questions now ask for no trail.';
+  if (word !== '') return 'Type /trail on or /trail off.';
+  return prefs.trail === undefined
+    ? 'Questions ask nothing about the trail.'
+    : `Questions ask for ${prefs.trail ? 'the trail' : 'no trail'}.`;
+};
+
+/** `/trail on`, `/trail off`, or `/trail` alone to hear which. The Assistant honors it only for an account it admits. */
+const setTrail = (io: ShellIo, prefs: ShellPrefs, word: string): void => {
+  if (word === 'on' || word === 'off') prefs.trail = word === 'on';
+  io.note(trailMessage(prefs, word));
+};
+
 /** True when the error means the session is over and the shell should stop. */
 const sessionIsOver = (error: unknown): boolean => isSignInFailure(error) && error.status === 401 && error.message === SIGN_IN_ENDED;
 
@@ -197,9 +225,16 @@ const sessionIsOver = (error: unknown): boolean => isSignInFailure(error) && err
  * One line typed at the prompt, other than an exit. `turns` is the conversation so far, owned by `converse`; a question
  * that is answered is added to it, and `/new` empties it.
  */
-const handleLine = async (options: ShellOptions, session: SignedInSession, text: string, turns: AskTurn[]): Promise<void> => {
+const handleLine = async (
+  options: ShellOptions,
+  session: SignedInSession,
+  text: string,
+  turns: AskTurn[],
+  prefs: ShellPrefs
+): Promise<void> => {
   const { io } = options;
   const command = text.toLowerCase();
+  if (command === '/trail' || command.startsWith('/trail ')) return setTrail(io, prefs, command.slice('/trail'.length).trim());
   if (command === '/help') return io.print(SHELL_HELP);
   if (command === '/whoami') return io.print(describeSession(await session.check(), options.email));
   if (command === '/new') {
@@ -207,19 +242,20 @@ const handleLine = async (options: ShellOptions, session: SignedInSession, text:
     return io.note('Started a new conversation.');
   }
   if (text.startsWith('/')) return io.note(`${text.split(/\s/)[0]} is not a shell command. Type /help for the list.`);
-  const answer = await askOne(options, session, text, turns.slice(-HISTORY_TURNS));
+  const answer = await askOne(options, session, text, turns.slice(-HISTORY_TURNS), prefs.trail);
   if (answer !== undefined) turns.push({ question: text, answer: answer.answer });
 };
 
 /** The prompt loop. The conversation's turns live here and nowhere else. */
 const converse = async (options: ShellOptions, session: SignedInSession): Promise<void> => {
   const turns: AskTurn[] = [];
+  const prefs: ShellPrefs = {};
   for await (const line of linesFrom(options.io, options.signal)) {
     const text = line.trim();
     if (text === '') continue;
     if (EXIT_COMMANDS.has(text.toLowerCase())) return;
     try {
-      await handleLine(options, session, text, turns);
+      await handleLine(options, session, text, turns, prefs);
     } catch (error) {
       options.io.note(`Error: ${messageOf(error)}`);
       if (sessionIsOver(error)) return;
@@ -339,6 +375,7 @@ export const terminalIo = (mask: (text: string) => string = text => text): Termi
       process.stdout.write(`${mask(text)}\n`);
     },
     terminal: () => stdoutTerminal(),
+    status: progressLine(process.stderr, mask),
     note: text => {
       process.stderr.write(`${mask(text)}\n`);
     },

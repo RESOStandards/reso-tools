@@ -53,6 +53,11 @@ export interface AskOptions {
   readonly authorization: string;
   readonly question: string;
   readonly history?: ReadonlyArray<AskTurn>;
+  /**
+   * Ask for the trail (true) or for none (false) on this question, to test it. The Assistant honors it only for an
+   * account its rollout admits, and answers anyone else as it would anyway. Absent, nothing is asked.
+   */
+  readonly trail?: boolean;
   /** Called with each progress line while the Assistant works. */
   readonly onStatus?: (text: string) => void;
   readonly fetch?: typeof fetch;
@@ -169,7 +174,8 @@ export const askAssistant = async (options: AskOptions): Promise<AskAnswer> => {
     headers: { Authorization: options.authorization, 'Content-Type': 'application/json', Accept: NDJSON },
     body: JSON.stringify({
       question: options.question,
-      ...(options.history !== undefined && options.history.length > 0 ? { history: options.history } : {})
+      ...(options.history !== undefined && options.history.length > 0 ? { history: options.history } : {}),
+      ...(options.trail === undefined ? {} : { options: { trail: options.trail } })
     }),
     redirect: 'manual',
     ...(options.signal === undefined ? {} : { signal: options.signal })

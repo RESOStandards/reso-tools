@@ -97,6 +97,7 @@ import { STATUS_READ_LIMIT, cloudWatchPrerequisite, runCloudWatch } from './clou
 import { formatPlan, planDecisionPush } from './decisions-command.js';
 import { overrideRenameNotice, removedPreferFields } from './deprecations.js';
 import { runMetadataStep } from './metadata-command.js';
+import { progressLine } from './progress-line.js';
 import {
   RCF_DEFAULT_DD_VERSION,
   SUBMITTABLE_REPORT_FILENAME,
@@ -2358,32 +2359,41 @@ program
   .command('ask')
   .description("Ask RESO's Assistant a question, as yourself. The Assistant is in a closed beta; its address comes with access.")
   .argument('<question...>', 'The question. Quote it, or give it as words.')
-  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN.')
+  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN, else https://assistant.reso.org/api.')
   .option('--url <url>', 'The Cert API origin, which issues the token. Default: taken from TOKEN_URI in the credentials file.')
   .option('--json', 'Print the answer, its sources and any unconfirmed sections as one JSON object, for scripts')
   .option('--quiet', "Leave out the Assistant's progress lines")
   .option('--markdown', 'Print the answer as the Markdown the Assistant wrote, for a file or a page')
-  .action(async (words: string[], opts: { origin?: string; url?: string; json?: boolean; quiet?: boolean; markdown?: boolean }) => {
-    try {
-      const showProgress = !opts.json && !opts.quiet;
-      const answer = await runAsk({
-        question: words.join(' '),
-        ...(opts.origin === undefined ? {} : { origin: opts.origin }),
-        ...(opts.url === undefined ? {} : { url: opts.url }),
-        ...(showProgress ? { onStatus: withoutRepeats(text => console.error(maskSecrets(`… ${text}`))) } : {})
-      });
-      const text = opts.json
-        ? JSON.stringify(answer, null, 2)
-        : opts.markdown
-          ? renderAnswer(answer)
-          : renderAnswer(answer, { terminal: stdoutTerminal() });
-      console.log(maskSecrets(text));
-      process.exitCode = askExitCode();
-    } catch (error) {
-      console.error('Error:', maskSecrets(error instanceof Error ? error.message : String(error)));
-      process.exitCode = askExitCode(error);
+  .option('--trail', 'Ask for the trail on this question, to test it (honored only where your account may use it)')
+  .option('--no-trail', 'Ask for no trail on this question, to compare')
+  .action(
+    async (
+      words: string[],
+      opts: { origin?: string; url?: string; json?: boolean; quiet?: boolean; markdown?: boolean; trail?: boolean }
+    ) => {
+      try {
+        const showProgress = !opts.json && !opts.quiet;
+        const progress = progressLine(process.stderr, maskSecrets);
+        const answer = await runAsk({
+          question: words.join(' '),
+          ...(opts.origin === undefined ? {} : { origin: opts.origin }),
+          ...(opts.url === undefined ? {} : { url: opts.url }),
+          ...(opts.trail === undefined ? {} : { trail: opts.trail }),
+          ...(showProgress ? { onStatus: withoutRepeats(progress.show) } : {})
+        }).finally(progress.clear);
+        const text = opts.json
+          ? JSON.stringify(answer, null, 2)
+          : opts.markdown
+            ? renderAnswer(answer)
+            : renderAnswer(answer, { terminal: stdoutTerminal() });
+        console.log(maskSecrets(text));
+        process.exitCode = askExitCode();
+      } catch (error) {
+        console.error('Error:', maskSecrets(error instanceof Error ? error.message : String(error)));
+        process.exitCode = askExitCode(error);
+      }
     }
-  });
+  );
 
 // Signing in with the code emailed to you, then asking the Assistant with follow-ups. Anyone who can sign in to
 // certification.reso.org can sign in; asking is for the people the desktop app admits. The session lives in memory
@@ -2397,7 +2407,7 @@ program
   )
   .option('--email <address>', 'The address you sign in to certification.reso.org with. Asked for when not given.')
   .option('--url <url>', 'The Cert API origin to sign in at. Default: https://cert-api.reso.org')
-  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN.')
+  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN, else https://assistant.reso.org/api.')
   .action(async (opts: { email?: string; url?: string; origin?: string }) => {
     process.exitCode = await runShellCommand({
       ...(opts.email === undefined ? {} : { email: opts.email }),
