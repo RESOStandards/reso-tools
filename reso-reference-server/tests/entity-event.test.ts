@@ -5,7 +5,7 @@ import type { CollectionResult, DataAccessLayer, EntityRecord, ResourceContext, 
 import type { CompactionRunner } from '../src/db/entity-event-compaction.js';
 import { startCompaction, stopCompaction } from '../src/db/entity-event-compaction.js';
 import type { EntityEventWriter } from '../src/db/entity-event-dal.js';
-import { createEntityEventDal } from '../src/db/entity-event-dal.js';
+import { createEntityEventDal, defaultEventTypes } from '../src/db/entity-event-dal.js';
 import type { ResoMetadata } from '../src/metadata/types.js';
 
 // ---------------------------------------------------------------------------
@@ -395,5 +395,61 @@ describe('createDataResetHandler', () => {
     await handler(req, res, () => {});
 
     expect(res.statusCode).toBe(501);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// EventTypes (RCP-49, Section 2.2)
+// ---------------------------------------------------------------------------
+
+describe('EventTypes on the events the decorator writes', () => {
+  const makeTypedWriter = (): EntityEventWriter & { readonly types: Array<ReadonlyArray<string> | undefined> } => {
+    const types: Array<ReadonlyArray<string> | undefined> = [];
+    return {
+      types,
+      writeEvent: async (_resource: string, _key: string, _url?: string, eventTypes?: ReadonlyArray<string>): Promise<void> => {
+        types.push(eventTypes);
+      }
+    };
+  };
+  const config = { baseUrl: 'http://localhost', includeResourceRecordUrl: false };
+
+  it('writes no EventTypes when the server does not serve the field', async () => {
+    const writer = makeTypedWriter();
+    const dal = createEntityEventDal(makeMockDal(), writer, config);
+    await dal.insert(makeResourceCtx('OpenHouse', 'OpenHouseKey'), { OpenHouseKey: 'a', OpenHouseStatus: 'Canceled' });
+    expect(writer.types).toEqual([undefined]);
+  });
+
+  it('writes Canceled when a create or an update sets a status to Canceled, and an empty list otherwise', async () => {
+    const writer = makeTypedWriter();
+    const dal = createEntityEventDal(makeMockDal(), writer, { ...config, eventTypes: defaultEventTypes });
+    const ctx = makeResourceCtx('OpenHouse', 'OpenHouseKey');
+    await dal.insert(ctx, { OpenHouseKey: 'a', OpenHouseStatus: 'Canceled' });
+    await dal.insert(ctx, { OpenHouseKey: 'b', OpenHouseStatus: 'Active' });
+    await dal.update(ctx, 'b', { OpenHouseStatus: 'Canceled' });
+    await dal.update(ctx, 'b', { OpenHouseRemarks: 'Canceled' });
+    await dal.deleteByKey(ctx, 'b');
+    expect(writer.types).toEqual([['Canceled'], [], ['Canceled'], [], []]);
+  });
+
+  it('uses the classifier it is given', async () => {
+    const writer = makeTypedWriter();
+    const dal = createEntityEventDal(makeMockDal(), writer, {
+      ...config,
+      eventTypes: change => (change.action === 'delete' ? ['Delete Fraud'] : [])
+    });
+    await dal.deleteByKey(makeResourceCtx('Property', 'ListingKey'), 'abc');
+    expect(writer.types).toEqual([['Delete Fraud']]);
+  });
+
+  it('writes no event for a subscription: it is a setting of the consumer, not a record', async () => {
+    const writer = makeTypedWriter();
+    const dal = createEntityEventDal(makeMockDal(), writer, { ...config, eventTypes: defaultEventTypes });
+    const ctx = makeResourceCtx('EntityEventSubscription', 'EntityEventSubscriptionKey');
+    await dal.insert(ctx, { EntityEventSubscriptionKey: 's' });
+    await dal.update(ctx, 's', { EntityEventSequence: 4 });
+    await dal.deleteByKey(ctx, 's');
+    expect(writer.types).toEqual([]);
   });
 });
