@@ -2358,7 +2358,7 @@ program
   .command('ask')
   .description("Ask RESO's Assistant a question, as yourself. The Assistant is in a closed beta; its address comes with access.")
   .argument('<question...>', 'The question. Quote it, or give it as words.')
-  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN.')
+  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN, else https://assistant.reso.org/api.')
   .option('--url <url>', 'The Cert API origin, which issues the token. Default: taken from TOKEN_URI in the credentials file.')
   .option('--json', 'Print the answer, its sources and any unconfirmed sections as one JSON object, for scripts')
   .option('--quiet', "Leave out the Assistant's progress lines")
@@ -2397,7 +2397,7 @@ program
   )
   .option('--email <address>', 'The address you sign in to certification.reso.org with. Asked for when not given.')
   .option('--url <url>', 'The Cert API origin to sign in at. Default: https://cert-api.reso.org')
-  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN.')
+  .option('--origin <url>', 'Where the Assistant answers. Default: RESO_ASSISTANT_ORIGIN, else https://assistant.reso.org/api.')
   .action(async (opts: { email?: string; url?: string; origin?: string }) => {
     process.exitCode = await runShellCommand({
       ...(opts.email === undefined ? {} : { email: opts.email }),

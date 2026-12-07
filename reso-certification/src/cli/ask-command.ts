@@ -22,7 +22,9 @@ import { type TerminalOptions, renderMarkdownForTerminal } from './terminal-mark
 
 export const ASSISTANT_ORIGIN_VARIABLE = 'RESO_ASSISTANT_ORIGIN';
 
-const NO_ORIGIN = `No address for the Assistant. Pass --origin, or set ${ASSISTANT_ORIGIN_VARIABLE}. The Assistant is in a closed beta, and its address comes with access. Nothing was sent.`;
+/** Where RESO's Assistant answers: its stable name, the one the website and the desktop use too. `--origin` or
+ *  RESO_ASSISTANT_ORIGIN points the command line elsewhere, such as a local Assistant. */
+export const DEFAULT_ASSISTANT_ORIGIN = 'https://assistant.reso.org/api';
 
 export interface AskCommandOptions {
   readonly question: string;
@@ -41,8 +43,7 @@ const present = (value: string | undefined): string | undefined => (value === un
 /** The Assistant's address: an origin, with any path prefix it is served under, never a query or a fragment. */
 export const resolveAssistantOrigin = (input: { readonly origin?: string; readonly env: NodeJS.ProcessEnv }): string => {
   const given = present(input.origin);
-  const raw = given ?? present(input.env[ASSISTANT_ORIGIN_VARIABLE]);
-  if (raw === undefined) throw new Error(NO_ORIGIN);
+  const raw = given ?? present(input.env[ASSISTANT_ORIGIN_VARIABLE]) ?? DEFAULT_ASSISTANT_ORIGIN;
   const parsed = new URL(ensureHttps(raw, given === undefined ? ASSISTANT_ORIGIN_VARIABLE : '--origin'));
   if (parsed.search !== '' || parsed.hash !== '') {
     throw new Error(`The Assistant's address is an origin with an optional path, such as ${parsed.origin}. Nothing was sent.`);

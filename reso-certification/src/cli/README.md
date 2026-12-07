@@ -56,7 +56,7 @@ environment a command will write to, look at the host in `TOKEN_URI`.
 | `TOKEN_URI` | the same commands, `archive-report` and `ask` | OAuth2 token endpoint. **This is what selects QA versus production.** `archive-report` also reads the Cert API host off it. |
 | `CLIENT_ID`, `CLIENT_SECRET` | the same commands, `restore`, `archive-report` and `ask` | OAuth2 client credentials the token is minted from. `restore` and `archive-report` send `CLIENT_SECRET` only to the token endpoint of the Cert API they call, and present the token it returns. |
 | `CERT_API_TOKEN` | `restore`, `archive-report` and `ask` | A bearer token for the Cert API, used as it is instead of minting one. Set it in the environment or the `.env`; there is no flag, so it never lands in shell history. |
-| `RESO_ASSISTANT_ORIGIN` | `ask` and `shell` | Where RESO's Assistant answers. The Assistant is in a closed beta, and its address comes with access. `--origin` overrides it. |
+| `RESO_ASSISTANT_ORIGIN` | `ask` and `shell` | Where RESO's Assistant answers, when not at its own address, `https://assistant.reso.org/api` (a local Assistant, for example). `--origin` overrides it. |
 | `FT_ADMIN_SECRET` | `update-variations --fast-track` | Fast Track admin credential. A fast-track submission is refused without it, before any request is made. |
 | `CERT_AUTH_API_BASE_URL`, `CERT_AUTH_API_USERNAME`, `CERTIFICATION_API_KEY`, `CURRENT_PROVIDER_UOI` | the SDK's provider-token fallback, and `CERTIFICATION_API_KEY` by `restore` and `archive-report` when neither `CERT_API_TOKEN` nor the client credentials are set | The second auth path, used when the OAuth2 variables are absent. |
 | `RESO_VARIATIONS_HANDLER` | the variations step of `dd`, `find-variations` and `rcf` | For a host that runs the SDK: the path of a module whose `computeVariations` computes variations in place of the Variations Service, so no service address or token is needed. Unset, the service is called as usual. See the [package README](https://tools.reso.org/packages/reso-certification/#computing-variations-with-your-own-module). |
@@ -96,8 +96,8 @@ different thing from the RESO service credentials above.
 | [`cloud watch`](#cloud-watch) | Follow your cloud runs live, and wait on many with `--until-done` (read-only) |
 | [`restore`](#restore) | Restore to a Cert API: a run's stored results, published as the run would have, or a certification server backup (admin) |
 | [`archive-report`](#archive-report) | Archive a certification report, with the site's warning first, and only with `--confirm` |
-| [`ask`](#ask) | Ask RESO's Assistant a question, as yourself (closed beta) |
-| [`shell`](#shell) | Sign in with a code emailed to you, then ask the Assistant questions with follow-ups (closed beta) |
+| [`ask`](#ask) | Ask RESO's Assistant a question, as yourself (beta) |
+| [`shell`](#shell) | Sign in with a code emailed to you, then ask the Assistant questions with follow-ups (beta) |
 | [`analytics compare`](#analytics-compare) | Compare a Data Dictionary run with the run before it: what changed, by how much, better or worse |
 
 The first four are **endorsement runners** (a full compliance pipeline against a live
@@ -633,8 +633,8 @@ reso-cert archive-report <reportId> --confirm --json
 
 Ask RESO's Assistant a question, as yourself. The Assistant answers from RESO's standards, documentation and
 certification knowledge, and what it shows depends on who is asking: the command sends the credential in your
-`credentials.env`, and the Assistant reads who you are from it. The Assistant is in a closed beta, and its address
-comes with access; to ask for access, write to dev+assistant@reso.org.
+`credentials.env`, and the Assistant reads who you are from it. The Assistant is in beta for RESO members; to ask
+for access, write to dev+assistant@reso.org.
 
 ```bash
 reso-cert ask "What changed in Data Dictionary 2.1?"
@@ -644,7 +644,7 @@ reso-cert ask --json "What is the format of the variations report?"
 
 | Option | Meaning |
 |---|---|
-| `--origin <url>` | Where the Assistant answers. Default: `RESO_ASSISTANT_ORIGIN`, in the environment or the `.env`. |
+| `--origin <url>` | Where the Assistant answers. Default: `RESO_ASSISTANT_ORIGIN`, in the environment or the `.env`, else `https://assistant.reso.org/api`. |
 | `--url <url>` | The Cert API origin, which issues a token for your client credentials. Default: taken from `TOKEN_URI`. |
 | `--json` | Print the answer, its sources and any unconfirmed statements as one JSON object, for scripts. |
 | `--markdown` | Print the answer as the Markdown the Assistant wrote, for a file or a page. |
@@ -658,7 +658,7 @@ reso-cert ask --json "What is the format of the variations report?"
 - **The credential** is found the way `archive-report` finds it: `CERT_API_TOKEN`, else a token minted from
   `TOKEN_URI`, `CLIENT_ID` and `CLIENT_SECRET`, else `CERTIFICATION_API_KEY`. It goes only to the Assistant's address
   and is never printed.
-- **Nothing is sent** without an address for the Assistant and a credential.
+- **Nothing is sent** without a credential.
 - **Exit codes:** 0 answered; 1 the Assistant did not accept the credential, or does not admit the account; 2 anything
   else.
 
@@ -689,7 +689,7 @@ Signed out.
 | Option | Meaning |
 |---|---|
 | `--email <address>` | The address you sign in to certification.reso.org with. Asked for when not given. |
-| `--origin <url>` | Where the Assistant answers. Default: `RESO_ASSISTANT_ORIGIN`, in the environment or the `.env`. |
+| `--origin <url>` | Where the Assistant answers. Default: `RESO_ASSISTANT_ORIGIN`, in the environment or the `.env`, else `https://assistant.reso.org/api`. |
 | `--url <url>` | The Cert API to sign in at. Default: `https://cert-api.reso.org`. |
 
 | In the shell | Does |
@@ -706,7 +706,6 @@ Signed out.
 - **The sign-in lives in memory only.** It is never written to disk and never printed, and it is revoked at the Cert
   API when the shell ends, however it ends. Ctrl-C stops a question under way and signs out.
 - **Answers** go to stdout, drawn for the terminal as `ask` draws them. Prompts, progress and notices go to stderr.
-- **Nothing is sent** without an address for the Assistant: the shell stops before asking for a code.
 - **Exit codes:** 0 signed out and left; 1 the sign-in was not completed (no address, no code, or three codes that did
   not work); 2 anything else.
 
