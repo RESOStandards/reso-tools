@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
+import type { AddEditMockBehavior } from '../../test-runner/types.js';
 
 /** In-memory store for created/updated records, keyed by record ID. */
 const store = new Map<string, Record<string, unknown>>();
@@ -46,13 +47,17 @@ export const handleMetadata =
     res.type('application/xml').send(metadataXml);
   };
 
+/** The headers every successful create or update carries: the OData version and the entity id, by version name. */
+const successHeaders = (behavior: AddEditMockBehavior, key: string): Record<string, string> =>
+  behavior.odata40 ? { 'OData-Version': '4.0', 'OData-EntityId': key } : { 'OData-Version': '4.01', EntityId: key };
+
 /**
  * Handles POST requests to create a new record. Generates a timestamp-based key,
  * stores the record, and returns 201 (representation) or 204 (minimal) based on
  * the Prefer header. Returns 400 with OData error if any numeric field is negative.
  */
 export const handleCreate =
-  (resource: string) =>
+  (resource: string, behavior: AddEditMockBehavior = {}) =>
   (req: Request, res: Response): void => {
     const prefer = req.headers.prefer as string | undefined;
     const body = req.body as Record<string, unknown>;
@@ -78,14 +83,10 @@ export const handleCreate =
     const port = req.socket.localPort ?? 8800;
     const locationUrl = `http://localhost:${port}/${resource}('${key}')`;
 
-    res.set({
-      'OData-Version': '4.01',
-      EntityId: key,
-      Location: locationUrl
-    });
+    res.set({ ...successHeaders(behavior, key), Location: locationUrl });
 
-    if (prefer?.includes('return=minimal')) {
-      res.set('Preference-Applied', 'return=minimal');
+    if (prefer?.includes('return=minimal') || behavior.minimalOnly) {
+      if (!behavior.omitPreferenceAppliedOnMinimal) res.set('Preference-Applied', 'return=minimal');
       res.status(204).send();
       return;
     }
@@ -106,7 +107,7 @@ export const handleCreate =
  * or 204 (minimal) based on the Prefer header. Returns 400 if any numeric field is negative.
  */
 export const handleUpdate =
-  (resource: string) =>
+  (resource: string, behavior: AddEditMockBehavior = {}) =>
   (req: Request, res: Response): void => {
     const prefer = req.headers.prefer as string | undefined;
     const body = req.body as Record<string, unknown>;
@@ -132,19 +133,19 @@ export const handleUpdate =
       ...body,
       ModificationTimestamp: new Date().toISOString()
     };
-    store.set(key, record);
+    if (!behavior.getReturnsStaleRecord) store.set(key, record);
 
     const port = req.socket.localPort ?? 8800;
     const locationUrl = `http://localhost:${port}/${resource}('${key}')`;
 
+    const minimal = prefer?.includes('return=minimal') || behavior.minimalOnly;
     res.set({
-      'OData-Version': '4.01',
-      EntityId: key,
-      Location: locationUrl
+      ...successHeaders(behavior, key),
+      ...(minimal && behavior.omitUpdateLocationOn204 ? {} : { Location: locationUrl })
     });
 
-    if (prefer?.includes('return=minimal')) {
-      res.set('Preference-Applied', 'return=minimal');
+    if (minimal) {
+      if (!behavior.omitPreferenceAppliedOnMinimal) res.set('Preference-Applied', 'return=minimal');
       res.status(204).send();
       return;
     }

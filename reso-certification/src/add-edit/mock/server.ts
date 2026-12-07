@@ -31,8 +31,8 @@ export const startMockServer = async (options: MockServerOptions): Promise<{ rea
   // CRUD endpoints using regex for OData key syntax
   const keyPattern = new RegExp(`^/${resource}\\('([^']+)'\\)$`);
 
-  app.post(`/${resource}`, handleCreate(resource));
-  app.patch(keyPattern, handleUpdate(resource));
+  app.post(`/${resource}`, handleCreate(resource, options.behavior));
+  app.patch(keyPattern, handleUpdate(resource, options.behavior));
   app.delete(keyPattern, handleDelete());
   app.get(keyPattern, handleGet(resource));
 
