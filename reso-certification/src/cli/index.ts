@@ -113,6 +113,7 @@ import { generateSchemaFromReport, loadSettings, validateSchemaPayload } from '.
 import { maskSecrets, registerSecret } from './secrets.js';
 import { addAuthOptions, addOutputOptions } from './shared-options.js';
 import { runShellCommand } from './shell-command.js';
+import { stdoutTerminal } from './terminal-markdown.js';
 import {
   duplicateVariationKeys,
   formatEndorsementStatusTable,
@@ -2361,7 +2362,8 @@ program
   .option('--url <url>', 'The Cert API origin, which issues the token. Default: taken from TOKEN_URI in the credentials file.')
   .option('--json', 'Print the answer, its sources and any unconfirmed sections as one JSON object, for scripts')
   .option('--quiet', "Leave out the Assistant's progress lines")
-  .action(async (words: string[], opts: { origin?: string; url?: string; json?: boolean; quiet?: boolean }) => {
+  .option('--markdown', 'Print the answer as the Markdown the Assistant wrote, for a file or a page')
+  .action(async (words: string[], opts: { origin?: string; url?: string; json?: boolean; quiet?: boolean; markdown?: boolean }) => {
     try {
       const showProgress = !opts.json && !opts.quiet;
       const answer = await runAsk({
@@ -2370,7 +2372,12 @@ program
         ...(opts.url === undefined ? {} : { url: opts.url }),
         ...(showProgress ? { onStatus: withoutRepeats(text => console.error(maskSecrets(`… ${text}`))) } : {})
       });
-      console.log(maskSecrets(opts.json ? JSON.stringify(answer, null, 2) : renderAnswer(answer)));
+      const text = opts.json
+        ? JSON.stringify(answer, null, 2)
+        : opts.markdown
+          ? renderAnswer(answer)
+          : renderAnswer(answer, { terminal: stdoutTerminal() });
+      console.log(maskSecrets(text));
       process.exitCode = askExitCode();
     } catch (error) {
       console.error('Error:', maskSecrets(error instanceof Error ? error.message : String(error)));

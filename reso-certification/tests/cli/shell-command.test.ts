@@ -127,6 +127,33 @@ describe('signing in and asking', () => {
     expect(calls.find(call => call.method === 'DELETE')?.body).toEqual({ refreshToken: REFRESH });
   });
 
+  it('draws answers for the terminal it is given, and prints the Markdown as written without one', async () => {
+    const markdown = '**Bold** answer\n\n| Value | Definition |\n|---|---|\n| Pending | Off market. |';
+    const world: World = { ask: () => json(200, { ...answerTo('x'), answer: markdown }) };
+    const drawn = scripted([EMAIL, CODE, 'A question?', '/exit']);
+    await runShell({
+      io: { ...drawn.io, terminal: () => ({ color: false, width: 80 }) },
+      apiOrigin: API,
+      assistantOrigin: ASSISTANT,
+      fetch: services(world).fetch
+    });
+    expect(drawn.printed[0]).toBe(
+      [
+        'Bold answer',
+        '',
+        'Value    Definition',
+        '───────  ───────────',
+        'Pending  Off market.',
+        '',
+        'Sources:',
+        '• Data Dictionary versions'
+      ].join('\n')
+    );
+    const raw = scripted([EMAIL, CODE, 'A question?', '/exit']);
+    await runShell({ io: raw.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch: services(world).fetch });
+    expect(raw.printed[0]).toBe(`${markdown}\n\nSources:\n- Data Dictionary versions`);
+  });
+
   it('sends the question to the Assistant with the signed-in bearer', async () => {
     const seen: string[] = [];
     const { fetch } = services({

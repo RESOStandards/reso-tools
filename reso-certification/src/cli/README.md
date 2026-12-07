@@ -647,10 +647,14 @@ reso-cert ask --json "What is the format of the variations report?"
 | `--origin <url>` | Where the Assistant answers. Default: `RESO_ASSISTANT_ORIGIN`, in the environment or the `.env`. |
 | `--url <url>` | The Cert API origin, which issues a token for your client credentials. Default: taken from `TOKEN_URI`. |
 | `--json` | Print the answer, its sources and any unconfirmed statements as one JSON object, for scripts. |
+| `--markdown` | Print the answer as the Markdown the Assistant wrote, for a file or a page. |
 | `--quiet` | Leave out the progress lines. |
 
 - **Progress** goes to stderr while the Assistant works, each line once. **The answer** goes to stdout, followed by any
   statements a reviewer could not confirm and the sources the answer drew on.
+- **The answer is drawn for the terminal:** tables as aligned columns, lists bulleted, links with their addresses, and
+  everything wrapped to the window's width (at most 100 columns). Bold and italics show as such in a terminal; piped or
+  with `NO_COLOR` set, the text is plain. `--markdown` prints it as written instead.
 - **The credential** is found the way `archive-report` finds it: `CERT_API_TOKEN`, else a token minted from
   `TOKEN_URI`, `CLIENT_ID` and `CLIENT_SECRET`, else `CERTIFICATION_API_KEY`. It goes only to the Assistant's address
   and is never printed.
@@ -701,7 +705,7 @@ Signed out.
   not, it says why in the Cert API's words and sends nothing.
 - **The sign-in lives in memory only.** It is never written to disk and never printed, and it is revoked at the Cert
   API when the shell ends, however it ends. Ctrl-C stops a question under way and signs out.
-- **Answers** go to stdout. Prompts, progress and notices go to stderr.
+- **Answers** go to stdout, drawn for the terminal as `ask` draws them. Prompts, progress and notices go to stderr.
 - **Nothing is sent** without an address for the Assistant: the shell stops before asking for a code.
 - **Exit codes:** 0 signed out and left; 1 the sign-in was not completed (no address, no code, or three codes that did
   not work); 2 anything else.
