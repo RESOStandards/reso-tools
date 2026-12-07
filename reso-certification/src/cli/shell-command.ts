@@ -22,6 +22,7 @@ import {
 import { type SignedInSession, openSignedInSession } from '../sign-in/signed-in-session.js';
 import { renderAnswer, resolveAssistantOrigin, withoutRepeats } from './ask-command.js';
 import { resolveCertApiOrigin } from './cert-api-credential.js';
+import { type TerminalOptions, stdoutTerminal } from './terminal-markdown.js';
 
 /** How the shell reads and writes. */
 export interface ShellIo {
@@ -31,6 +32,9 @@ export interface ShellIo {
   readonly print: (text: string) => void;
   /** Progress, notices and errors. */
   readonly note: (text: string) => void;
+  /** How answers are drawn for this terminal, read for each answer so a resized window is followed. Absent, answers
+   *  print as the Markdown the Assistant wrote. */
+  readonly terminal?: () => TerminalOptions;
 }
 
 /** The answered turns sent with a question, most recent last, so a follow-up is read in context. */
@@ -171,7 +175,7 @@ const askOne = async (
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
       ...(options.signal === undefined ? {} : { signal: options.signal })
     });
-    io.print(renderAnswer(answer));
+    io.print(renderAnswer(answer, io.terminal === undefined ? {} : { terminal: io.terminal() }));
     return answer;
   } catch (error) {
     if (options.signal?.aborted === true) {
@@ -334,6 +338,7 @@ export const terminalIo = (mask: (text: string) => string = text => text): Termi
     print: text => {
       process.stdout.write(`${mask(text)}\n`);
     },
+    terminal: () => stdoutTerminal(),
     note: text => {
       process.stderr.write(`${mask(text)}\n`);
     },

@@ -18,6 +18,7 @@ import {
   resolveCertApiAuthorization,
   resolveCertApiOrigin
 } from './cert-api-credential.js';
+import { type TerminalOptions, renderMarkdownForTerminal } from './terminal-markdown.js';
 
 export const ASSISTANT_ORIGIN_VARIABLE = 'RESO_ASSISTANT_ORIGIN';
 
@@ -75,19 +76,36 @@ export const runAsk = async (options: AskCommandOptions): Promise<AskAnswer> => 
   });
 };
 
-/** The answer for a person: the answer, then what a reviewer could not confirm, then the sources. */
-export const renderAnswer = (answer: AskAnswer): string => {
+/** How an answer is printed: as the Markdown the Assistant wrote, or drawn for a terminal. */
+export interface AnswerFormat {
+  readonly terminal?: TerminalOptions;
+}
+
+/**
+ * The answer for a person: the answer, then what a reviewer could not confirm, then the sources. As written by
+ * default; with `terminal`, drawn for it: tables as aligned columns, lists bulleted, emphasis as styles, links with
+ * their addresses (terminal-markdown.ts).
+ */
+export const renderAnswer = (answer: AskAnswer, format: AnswerFormat = {}): string => {
   const unconfirmed = answer.sectionReviews.flatMap(review =>
     review.status === 'not-confirmed'
       ? [`- ${review.heading}: ${review.statements.length > 0 ? review.statements.join(' / ') : 'not confirmed'}`]
       : [`- ${review.heading}: not reviewed${review.reason === undefined ? '' : ` (${review.reason})`}`]
   );
   const sources = answer.citations.map(citation => `- ${citation.title}${citation.ref === undefined ? '' : ` (${citation.ref})`}`);
-  return [
+  if (format.terminal === undefined) {
+    return [
+      answer.answer.trim(),
+      ...(unconfirmed.length > 0 ? ['', 'A reviewer could not confirm:', ...unconfirmed] : []),
+      ...(sources.length > 0 ? ['', 'Sources:', ...sources] : [])
+    ].join('\n');
+  }
+  const markdown = [
     answer.answer.trim(),
-    ...(unconfirmed.length > 0 ? ['', 'A reviewer could not confirm:', ...unconfirmed] : []),
-    ...(sources.length > 0 ? ['', 'Sources:', ...sources] : [])
+    ...(unconfirmed.length > 0 ? ['', '**A reviewer could not confirm:**', ...unconfirmed] : []),
+    ...(sources.length > 0 ? ['', '**Sources:**', ...sources] : [])
   ].join('\n');
+  return renderMarkdownForTerminal(markdown, format.terminal);
 };
 
 /** Passes each progress line on once: the Assistant repeats a line while one stage runs long, and a person needs it once. */
