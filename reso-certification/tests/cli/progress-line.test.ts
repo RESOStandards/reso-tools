@@ -27,6 +27,12 @@ describe('progress at a terminal', () => {
     expect(shown.endsWith('…')).toBe(true);
   });
 
+  it('treats a terminal that reports 0 columns as unknown, not narrow', () => {
+    const { stream, written } = recorder(true, 0);
+    progressLine(stream).show('Looking the element up in the Data Dictionary');
+    expect(written[0]).toBe(`${ERASE}… Looking the element up in the Data Dictionary`);
+  });
+
   it('clears nothing when nothing was shown', () => {
     const { stream, written } = recorder(true);
     progressLine(stream).clear();

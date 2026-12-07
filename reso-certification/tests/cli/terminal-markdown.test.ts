@@ -186,5 +186,6 @@ describe('the options for standard output', () => {
     expect(stdoutTerminal({ isTTY: true, columns: 300 }, {}).width).toBe(MAX_TERMINAL_WIDTH);
     expect(stdoutTerminal({ isTTY: true, columns: 20 }, {}).width).toBe(40);
     expect(stdoutTerminal({}, {}).width).toBe(MAX_TERMINAL_WIDTH);
+    expect(stdoutTerminal({ isTTY: true, columns: 0 }, {}).width).toBe(MAX_TERMINAL_WIDTH); // a terminal that reports no size
   });
 });

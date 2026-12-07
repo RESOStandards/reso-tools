@@ -32,7 +32,8 @@ export const progressLine = (stream: ProgressStream, mask: (text: string) => str
   return {
     show: text => {
       // One column short of the window, so the line never wraps: a wrapped line cannot be erased in place.
-      const width = Math.max(10, (stream.columns ?? 80) - 1);
+      // 0 columns is a terminal that reports no size: unknown, not narrow (2026-12-06: a pseudo-terminal cut "Reading").
+      const width = Math.max(10, (stream.columns || 80) - 1);
       const line = mask(`… ${text}`);
       stream.write(`${ERASE_LINE}${line.length > width ? `${line.slice(0, width - 1)}…` : line}`);
       state.shown = true;

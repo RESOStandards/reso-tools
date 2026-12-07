@@ -25,7 +25,8 @@ export const stdoutTerminal = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): TerminalOptions => ({
   color: stdout.isTTY === true && (env.NO_COLOR ?? '') === '',
-  width: Math.max(MIN_TERMINAL_WIDTH, Math.min(stdout.columns ?? MAX_TERMINAL_WIDTH, MAX_TERMINAL_WIDTH))
+  // A terminal that reports no size reports 0 columns (a pseudo-terminal, some CI runners): that is unknown, not narrow.
+  width: Math.max(MIN_TERMINAL_WIDTH, Math.min(stdout.columns || MAX_TERMINAL_WIDTH, MAX_TERMINAL_WIDTH))
 });
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: an ANSI style is an escape character followed by its code
