@@ -22,6 +22,7 @@ import {
 import { type SignedInSession, openSignedInSession } from '../sign-in/signed-in-session.js';
 import { renderAnswer, resolveAssistantOrigin, withoutRepeats } from './ask-command.js';
 import { resolveCertApiOrigin } from './cert-api-credential.js';
+import { type ProgressLine, progressLine } from './progress-line.js';
 import { type TerminalOptions, stdoutTerminal } from './terminal-markdown.js';
 
 /** How the shell reads and writes. */
@@ -35,6 +36,9 @@ export interface ShellIo {
   /** How answers are drawn for this terminal, read for each answer so a resized window is followed. Absent, answers
    *  print as the Markdown the Assistant wrote. */
   readonly terminal?: () => TerminalOptions;
+  /** The Assistant's progress as one line rewritten in place and cleared before the answer (progress-line.ts). Absent,
+   *  each status is a note of its own. */
+  readonly status?: ProgressLine;
 }
 
 /** The answered turns sent with a question, most recent last, so a follow-up is read in context. */
@@ -171,10 +175,10 @@ const askOne = async (
       authorization: await session.authorization(),
       question,
       ...(history.length > 0 ? { history } : {}),
-      onStatus: withoutRepeats(text => io.note(`… ${text}`)),
+      onStatus: withoutRepeats(text => (io.status === undefined ? io.note(`… ${text}`) : io.status.show(text))),
       ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
       ...(options.signal === undefined ? {} : { signal: options.signal })
-    });
+    }).finally(() => io.status?.clear());
     io.print(renderAnswer(answer, io.terminal === undefined ? {} : { terminal: io.terminal() }));
     return answer;
   } catch (error) {
@@ -339,6 +343,7 @@ export const terminalIo = (mask: (text: string) => string = text => text): Termi
       process.stdout.write(`${mask(text)}\n`);
     },
     terminal: () => stdoutTerminal(),
+    status: progressLine(process.stderr, mask),
     note: text => {
       process.stderr.write(`${mask(text)}\n`);
     },

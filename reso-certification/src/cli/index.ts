@@ -97,6 +97,7 @@ import { STATUS_READ_LIMIT, cloudWatchPrerequisite, runCloudWatch } from './clou
 import { formatPlan, planDecisionPush } from './decisions-command.js';
 import { overrideRenameNotice, removedPreferFields } from './deprecations.js';
 import { runMetadataStep } from './metadata-command.js';
+import { progressLine } from './progress-line.js';
 import {
   RCF_DEFAULT_DD_VERSION,
   SUBMITTABLE_REPORT_FILENAME,
@@ -2366,12 +2367,13 @@ program
   .action(async (words: string[], opts: { origin?: string; url?: string; json?: boolean; quiet?: boolean; markdown?: boolean }) => {
     try {
       const showProgress = !opts.json && !opts.quiet;
+      const progress = progressLine(process.stderr, maskSecrets);
       const answer = await runAsk({
         question: words.join(' '),
         ...(opts.origin === undefined ? {} : { origin: opts.origin }),
         ...(opts.url === undefined ? {} : { url: opts.url }),
-        ...(showProgress ? { onStatus: withoutRepeats(text => console.error(maskSecrets(`… ${text}`))) } : {})
-      });
+        ...(showProgress ? { onStatus: withoutRepeats(progress.show) } : {})
+      }).finally(progress.clear);
       const text = opts.json
         ? JSON.stringify(answer, null, 2)
         : opts.markdown

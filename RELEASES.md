@@ -15,6 +15,8 @@
 - **Answers are drawn for the terminal**, in `shell` and `ask` alike: tables as aligned columns, lists bulleted, links
   with their addresses and paragraphs wrapped to the window, with bold and italics in a terminal and plain text when
   piped or with `NO_COLOR`. `reso-cert ask --markdown` prints the Markdown as the Assistant wrote it.
+- **Progress is one line that updates in place** at a terminal and is cleared when the answer prints, as on the web.
+  Piped or redirected, each status is still its own line.
 - **`ask` and `shell` find the Assistant at its own address**, `https://assistant.reso.org/api`, with nothing to set.
   `--origin` or `RESO_ASSISTANT_ORIGIN` still points them elsewhere, such as a local Assistant.
 
