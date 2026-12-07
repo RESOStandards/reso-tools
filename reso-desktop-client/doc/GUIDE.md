@@ -234,43 +234,12 @@ resource, how many records to create and which related records to create with th
 
 ## The RESO Assistant
 
-The RESO Assistant answers questions about RESO standards in plain language: the Data Dictionary, how fields and values
-are used across the industry, certification, the Web API and what is up for a vote. Every answer lists its sources –
-a ratified definition, a release note, a proposal or an adoption measurement – so you can read them yourself. Ask a
-follow-up and the Assistant keeps the thread.
+**Assistant** in the sidebar opens the RESO Assistant, which answers questions about RESO standards in plain language
+and lists the sources for every answer. It shows once your account has access: the Assistant is in beta for RESO
+members, and access is requested at dev+assistant@reso.org.
 
-The Assistant is in a closed beta for RESO members. To ask for access, write to dev+assistant@reso.org.
-
-<!-- screenshot: assistant-1.png -->
-<!-- screenshot: assistant-2.png -->
-
-### Questions to Try
-
-**Getting started**
-* What kinds of questions can you answer?
-
-**The Data Dictionary**
-* What changed in the Data Dictionary 2.1 release?
-* Is StandardStatus open to local values?
-* How should I send a lookup value that isn't in the Data Dictionary?
-* I have a color I want to express for my house in my listing – how would I do that using the DD?
-
-**How the industry uses it**
-* Which InteriorFeatures values are most used, and how many organizations use each?
-
-**The Web API**
-* How do I filter a multi-select lookup like Appliances?
-* Can I use $expand on Property to get Media in Web API Core?
-
-**Certification**
-* I want to get certified on RESO Common Format – what are the steps?
-* Will our local fields and lookups count against us in certification?
-
-**Workgroups**
-* What is currently up for a vote at RESO?
-* How do I propose a new field for the Data Dictionary?
-
-**New conversation** starts over, and the download button saves the conversation as a Markdown file.
+The [RESO Assistant guide](../reso-assistant/) covers asking, reading an answer, follow-ups, reactions and questions to
+try, in this app, on the web, from the command line and from your AI client.
 
 ## Diagnostic Logging
 

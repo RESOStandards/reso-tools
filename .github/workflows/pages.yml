@@ -256,6 +256,8 @@ jobs:
             "reso-mcp-server:@reso-standards/reso-mcp-server"
             # An app, not a package: its source is private, so the folder holds only its guide and README.
             "reso-desktop-client:RESO Desktop"
+            # A service, not a package: its source is private, so the folder holds only its guide, README and pictures.
+            "reso-assistant:RESO Assistant"
           )
 
           GH_BLOB="https://github.com/RESOStandards/reso-tools/blob/main"
