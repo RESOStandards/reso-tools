@@ -80,14 +80,17 @@ export const runAsk = async (options: AskCommandOptions): Promise<AskAnswer> => 
   });
 };
 
+/** True when two names read the same: compared trimmed, with case ignored. */
+const sameName = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 /** How an answer is printed: as the Markdown the Assistant wrote, or drawn for a terminal. */
 export interface AnswerFormat {
   readonly terminal?: TerminalOptions;
 }
 
 /**
- * The answer for a person: the answer, then what a reviewer could not confirm, then the sources. As written by
- * default; with `terminal`, drawn for it: tables as aligned columns, lists bulleted, emphasis as styles, links with
+ * The answer for a person: the answer, then what a reviewer could not confirm, then the sources. A source whose
+ * reference is its title is named once. As written by default; with `terminal`, drawn for it: tables as aligned columns, lists bulleted, emphasis as styles, links with
  * their addresses (terminal-markdown.ts).
  */
 export const renderAnswer = (answer: AskAnswer, format: AnswerFormat = {}): string => {
@@ -96,7 +99,9 @@ export const renderAnswer = (answer: AskAnswer, format: AnswerFormat = {}): stri
       ? [`- ${review.heading}: ${review.statements.length > 0 ? review.statements.join(' / ') : 'not confirmed'}`]
       : [`- ${review.heading}: not reviewed${review.reason === undefined ? '' : ` (${review.reason})`}`]
   );
-  const sources = answer.citations.map(citation => `- ${citation.title}${citation.ref === undefined ? '' : ` (${citation.ref})`}`);
+  const sources = answer.citations.map(
+    citation => `- ${citation.title}${citation.ref === undefined || sameName(citation.ref, citation.title) ? '' : ` (${citation.ref})`}`
+  );
   if (format.terminal === undefined) {
     return [
       answer.answer.trim(),

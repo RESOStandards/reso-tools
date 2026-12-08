@@ -213,6 +213,24 @@ describe('the answer for a person', () => {
     );
   });
 
+  it('names a source once when its reference is its title, whatever the case or the spaces around it', () => {
+    const text = renderAnswer({
+      answer: ANSWER.answer,
+      citations: [
+        { id: 'a', title: 'local-fields-and-extensions', ref: 'local-fields-and-extensions' },
+        { id: 'b', title: 'Local Fields', ref: ' local fields ' },
+        { id: 'c', title: 'Local Fields', ref: 'guides/local-fields.md' }
+      ],
+      sectionReviews: []
+    });
+    expect(text.split('\n').slice(-4)).toEqual([
+      'Sources:',
+      '- local-fields-and-extensions',
+      '- Local Fields',
+      '- Local Fields (guides/local-fields.md)'
+    ]);
+  });
+
   it('shows a progress line once when the Assistant repeats it, and again after another line', () => {
     const shown: string[] = [];
     const onStatus = withoutRepeats(text => shown.push(text));

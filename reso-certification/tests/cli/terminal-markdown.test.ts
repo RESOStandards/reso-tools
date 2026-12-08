@@ -169,6 +169,11 @@ describe('an answer for a terminal', () => {
     );
   });
 
+  it('names a source once when its reference is its title, as the shell prints it', () => {
+    const repeated = { ...answer, citations: [{ id: 'a', title: 'local-fields-and-extensions', ref: 'Local-Fields-And-Extensions ' }] };
+    expect(renderAnswer(repeated, { terminal: PLAIN }).split('\n').slice(-2)).toEqual(['Sources:', '• local-fields-and-extensions']);
+  });
+
   it('is the Markdown as written without a terminal', () => {
     expect(renderAnswer(answer)).toContain('## Short answer');
   });
