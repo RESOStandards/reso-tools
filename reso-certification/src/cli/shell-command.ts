@@ -9,7 +9,7 @@
  * signed in can run it with its own session and its own input and output.
  */
 import { createInterface } from 'node:readline';
-import { type AskAnswer, type AskTurn, askAssistant, isAskFailure } from '../assistant/ask.js';
+import { type AskAnswer, type AskTurn, askAssistant, isAskFailure, isSignInRefusal } from '../assistant/ask.js';
 import { mayAsk } from '../sign-in/member-access.js';
 import {
   DEFAULT_CERT_API_ORIGIN,
@@ -189,7 +189,12 @@ const askOne = async (
       io.note('Stopped.');
       return undefined;
     }
-    if (isAskFailure(error) && (error.status === 401 || error.status === 403)) {
+    if (isAskFailure(error) && error.beforeAssistant === true) {
+      // Stopped in front of the Assistant: it says nothing about the sign-in, so the session is kept as it is.
+      io.note(error.message);
+      return undefined;
+    }
+    if (isSignInRefusal(error)) {
       io.note(`The Assistant did not accept this sign-in: ${error.message}`);
       return undefined;
     }
