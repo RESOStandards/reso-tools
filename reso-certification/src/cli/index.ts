@@ -71,7 +71,8 @@ import {
   listVariationReviewItemsViaService,
   parseDecisionsCsv,
   parseVariationsCsv,
-  updateVariationsViaService
+  updateVariationsViaService,
+  variationWarningLines
 } from '../variations/index.js';
 import { submitVariationsReportViaService } from '../variations/submit.js';
 import type { ODataVersion } from '../xsd/validate-csdl.js';
@@ -1729,6 +1730,8 @@ program
               ? `find-variations: ${total} variation(s) [${detail}] → ${resolve(opts.outputDir, VARIATIONS_REPORT_FILENAME)}\n`
               : 'find-variations: no variations found\n'
           );
+          // Never variations and never a failure: said after the summary, and the exit code is the same.
+          for (const line of variationWarningLines(report, 'find-variations')) process.stderr.write(`${line}\n`);
         }
         process.exitCode = 0;
       } catch (err) {
@@ -1873,6 +1876,8 @@ program
             `rcf: ${deprecations.length} lookup value(s) use the machine-friendly form, accepted until DD ${deprecations[0].deprecatedInVersion} and deprecated there (${examples}${deprecations.length > 3 ? '; ...' : ''}). All are listed under "deprecations" in ${VARIATIONS_REPORT_FILENAME}\n`
           );
         }
+        // Never variations and never a failure: the exit code is the same with or without them.
+        for (const line of variationWarningLines(result.variations ?? {}, 'rcf')) process.stderr.write(`${line}\n`);
         // The pipeline wrote it when there is one; this only says where.
         if (submittableVariationsReport(result, identityRead.identity, run.context.generatedOn as string)) {
           const reportPath = resolve(dir, SUBMITTABLE_REPORT_FILENAME);

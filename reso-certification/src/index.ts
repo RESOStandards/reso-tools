@@ -144,6 +144,7 @@ export type {
   ComputeVariationsRequest,
   ComputeVariationsViaServiceInput,
   VariationDeprecation,
+  VariationWarning,
   VariationsServiceReport,
   VariationsServiceErrorCode,
   FindVariationsInput

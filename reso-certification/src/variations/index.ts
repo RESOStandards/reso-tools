@@ -11,11 +11,13 @@ export {
   updateVariationsViaService,
   isVariationsAuthError,
   VARIATIONS_HANDLER_ENV,
+  RELATED_ELEMENT_NOT_DECLARED,
   type ComputeVariationsRequest,
   type ComputeVariationsViaServiceInput,
   type UpdateVariationsViaServiceInput,
   type UpdateVariationsResult,
   type VariationDeprecation,
+  type VariationWarning,
   type VariationsServiceReport,
   type VariationsServiceErrorCode
 } from './service.js';
@@ -34,6 +36,7 @@ export {
   type EndorsementStatusRow
 } from './review.js';
 export { findVariations, type FindVariationsInput } from './find-variations.js';
+export { variationWarningLines } from './warnings.js';
 
 export { parseVariationsCsv, type VariationSuggestionItem, type ParsedVariationsCsv } from './csv.js';
 export { parseDecisionsCsv, type DecisionCsvItem, type ParsedDecisionsCsv } from './csv.js';

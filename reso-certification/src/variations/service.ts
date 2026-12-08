@@ -65,6 +65,41 @@ export interface VariationDeprecation {
   readonly deprecatedInVersion: string;
 }
 
+/** The one kind of warning a variations report carries today. */
+export const RELATED_ELEMENT_NOT_DECLARED = 'RELATED_ELEMENT_NOT_DECLARED';
+
+/**
+ * Something worth knowing about a report that is never a variation and never changes the result.
+ *
+ * Today there is one kind. Some suggested mappings name a related element as well as the suggested one
+ * (PropertySubType = Farm with PropertyType = Land). A provider meets the suggestion by declaring the
+ * suggested element; when the related element is not declared too, this says so. Related elements are not
+ * part of the certification testing rules.
+ *
+ * Not the `enforcement: 'warning'` of a variation, which marks an entry INSIDE `variations` whose every
+ * suggestion targets a later major version.
+ */
+export interface VariationWarning {
+  readonly code: typeof RELATED_ELEMENT_NOT_DECLARED;
+  /** The level of the provider's element whose suggestion was met. */
+  readonly level: 'resource' | 'field' | 'lookup';
+  readonly resourceName: string;
+  readonly fieldName?: string;
+  readonly lookupValue?: string;
+  readonly legacyODataValue?: string;
+  /** The suggestion the provider met. */
+  readonly suggestedResourceName?: string;
+  readonly suggestedFieldName?: string;
+  readonly suggestedLookupValue?: string;
+  readonly suggestedLegacyODataValue?: string;
+  /** The related element that is not declared: the value when one is named, else the field, else the resource. */
+  readonly suggestedRelatedResourceName: string;
+  readonly suggestedRelatedFieldName?: string;
+  readonly suggestedRelatedLookupValue?: string;
+  /** The warning in a sentence, naming the related resource, field and value. */
+  readonly message: string;
+}
+
 export interface VariationsServiceReport {
   readonly description: string;
   readonly version: string;
@@ -72,6 +107,8 @@ export interface VariationsServiceReport {
   readonly variations: Record<string, unknown>;
   /** Present when the request set `isRCF` and the service understands it. */
   readonly deprecations?: ReadonlyArray<VariationDeprecation>;
+  /** Present when the service found something to warn about. Never part of `variations`, never a failure. */
+  readonly warnings?: ReadonlyArray<VariationWarning>;
 }
 
 /** @deprecated Alias of `ServiceErrorCode` in `../sdk/common` — kept for back-compat. */

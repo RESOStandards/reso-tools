@@ -300,6 +300,95 @@ const classifySuggestionStrategy = ({ isAdminReview = false, isFastTrack = false
   }
 };
 
+const RELATED_ELEMENT_NOT_DECLARED = 'RELATED_ELEMENT_NOT_DECLARED';
+
+/**
+ * Checks the related element of a suggestion the provider met. Some suggested mappings name a related
+ * element as well as the suggested one (PropertySubType = Farm with PropertyType = Land). A suggestion is
+ * met by its suggested element alone, so this never decides a variation: it only reports a related
+ * element the provider's metadata does not declare.
+ *
+ * The deepest part the mapping names is the part checked: the lookup value when there is a field and a
+ * value, else the field, else the resource. A related lookup value counts as declared under the same rule
+ * as a suggested one, in its display form, its Legacy OData form or the StandardName annotation.
+ *
+ * @param {Object} params
+ * @param {Object} params.element the provider's element the suggestion is for: level, resourceName and,
+ *   by level, fieldName, lookupValue or legacyODataValue
+ * @param {Object} params.suggestion the suggestion the provider met
+ * @param {Object} params.metadataReportMap the provider's metadata map
+ * @param {Object} params.standardMetadataMap the reference metadata map
+ * @param {Function} params.isLookupTargetPresent the rule that decides a suggested lookup value is declared
+ * @returns {Object[]} one warning when the related element is not declared, otherwise none
+ */
+const getRelatedElementWarnings = ({ element, suggestion, metadataReportMap, standardMetadataMap, isLookupTargetPresent }) => {
+  const {
+    suggestedResourceName,
+    suggestedFieldName,
+    suggestedLookupValue,
+    suggestedLegacyODataValue,
+    suggestedRelatedResourceName,
+    suggestedRelatedFieldName,
+    suggestedRelatedLookupValue
+  } = suggestion ?? {};
+
+  if (!(suggestedRelatedResourceName || suggestedRelatedFieldName || suggestedRelatedLookupValue)) return [];
+
+  // a related element with no resource of its own is read in the resource of the suggestion
+  const relatedResourceName = suggestedRelatedResourceName || suggestedResourceName || element?.resourceName;
+  const relatedFieldName = suggestedRelatedFieldName || null;
+  const relatedLookupValue = (relatedFieldName && suggestedRelatedLookupValue) || null;
+
+  const standardRelatedField = standardMetadataMap?.[relatedResourceName]?.[relatedFieldName] ?? {};
+
+  const isDeclared = relatedLookupValue
+    ? isLookupTargetPresent({
+        suggestedResourceName: relatedResourceName,
+        suggestedFieldName: relatedFieldName,
+        suggestedLookupValue: standardRelatedField?.legacyODataValues?.[relatedLookupValue]?.lookupValue ?? relatedLookupValue,
+        suggestedLegacyODataValue: standardRelatedField?.lookupValues?.[relatedLookupValue]?.legacyODataValue ?? relatedLookupValue
+      })
+    : relatedFieldName
+      ? !!metadataReportMap?.[relatedResourceName]?.[relatedFieldName]
+      : !!metadataReportMap?.[relatedResourceName];
+
+  if (isDeclared) return [];
+
+  const describe = (resourceName, fieldName, value) =>
+    `${[resourceName, fieldName].filter(Boolean).join('.')}${value ? ` = '${value}'` : ''}`;
+
+  const local = describe(element?.resourceName, element?.fieldName, element?.lookupValue ?? element?.legacyODataValue);
+  const suggested = describe(suggestedResourceName, suggestedFieldName, suggestedLookupValue ?? suggestedLegacyODataValue);
+  const related = describe(relatedResourceName, relatedFieldName, relatedLookupValue);
+
+  return [
+    {
+      code: RELATED_ELEMENT_NOT_DECLARED,
+      ...element,
+      ...(suggestedResourceName ? { suggestedResourceName } : {}),
+      ...(suggestedFieldName ? { suggestedFieldName } : {}),
+      ...(suggestedLookupValue ? { suggestedLookupValue } : {}),
+      ...(suggestedLegacyODataValue ? { suggestedLegacyODataValue } : {}),
+      suggestedRelatedResourceName: relatedResourceName,
+      ...(relatedFieldName ? { suggestedRelatedFieldName: relatedFieldName } : {}),
+      ...(relatedLookupValue ? { suggestedRelatedLookupValue: relatedLookupValue } : {}),
+      message: `${local} is mapped to ${suggested}, which the metadata declares. The mapping also names the related ${related}, which the metadata does not declare.`
+    }
+  ];
+};
+
+/**
+ * Drops repeated warnings. A lookup value can be reached in both of its forms, and the same related
+ * element is then found missing twice for the one value.
+ *
+ * @param {Object[]} [warnings=[]] warnings in the order they were found
+ * @returns {Object[]} the first of each distinct warning
+ */
+const prepareWarnings = (warnings = []) => {
+  const identity = ({ lookupValue, legacyODataValue, message, ...rest }) => JSON.stringify({ ...rest, value: lookupValue ?? legacyODataValue });
+  return warnings.filter((warning, index) => warnings.findIndex(other => identity(other) === identity(warning)) === index);
+};
+
 /**
  * Calculates variations based on algorithmic and human-provided mappings
  * @param {Object} [params={}] processing options
@@ -326,6 +415,9 @@ const computeVariations = async ({
     expansions: [],
     complexTypes: []
   };
+
+  // related elements of met suggestions that the provider does not declare - never variations
+  const RELATED_WARNINGS = [];
 
   let startTime;
 
@@ -373,6 +465,20 @@ const computeVariations = async ({
         )
       );
 
+    // A met suggestion is checked for its related element. Warnings only: nothing here adds a variation.
+    const warnOnMissingRelatedElements = (element, metSuggestions) =>
+      RELATED_WARNINGS.push(
+        ...metSuggestions.flatMap(suggestion =>
+          getRelatedElementWarnings({
+            element,
+            suggestion,
+            metadataReportMap,
+            standardMetadataMap,
+            isLookupTargetPresent: isSuggestedLookupTargetPresent
+          })
+        )
+      );
+
     if (fromCli) {
       console.log(`Time taken: ${calculateElapsedTimeString(startTime, true)}`);
       console.log('Metadata info:', getMetadataInfo(metadataReportStats));
@@ -391,16 +497,19 @@ const computeVariations = async ({
           //check for human-based suggestions first
 
           //iterate through suggestions and determine if at least one was found in the system
-          const hasAtLeastOneSuggestedResource =
-            resourceSuggestions.some(
-              ({ suggestedResourceName }) =>
-                !!(
-                  metadataReportMap?.[suggestedResourceName] ||
-                  Object.values(metadataReportMap?.[suggestedResourceName] ?? {})?.some(
-                    ({ standardResourceName = null }) => !!suggestedResourceName && suggestedResourceName === standardResourceName
-                  )
-                ) ?? false
+          const isSuggestedResourcePresent = ({ suggestedResourceName }) =>
+            !!(
+              metadataReportMap?.[suggestedResourceName] ||
+              Object.values(metadataReportMap?.[suggestedResourceName] ?? {})?.some(
+                ({ standardResourceName = null }) => !!suggestedResourceName && suggestedResourceName === standardResourceName
+              )
             ) ?? false;
+
+          const hasAtLeastOneSuggestedResource = resourceSuggestions.some(isSuggestedResourcePresent) ?? false;
+
+          if (hasAtLeastOneSuggestedResource) {
+            warnOnMissingRelatedElements({ level: 'resource', resourceName }, resourceSuggestions.filter(isSuggestedResourcePresent));
+          }
 
           if (!hasAtLeastOneSuggestedResource) {
             POSSIBLE_VARIATIONS.resources.push(
@@ -497,16 +606,19 @@ const computeVariations = async ({
             } else if (!ignoreFieldMapping) {
               if (fieldSuggestions?.length) {
                 //iterate through suggestions and determine if at least one was found in the system
-                const hasAtLeastOneSuggestedField =
-                  fieldSuggestions.some(
-                    ({ suggestedResourceName, suggestedFieldName }) =>
-                      !!(
-                        metadataReportMap?.[suggestedResourceName]?.[suggestedFieldName] ||
-                        Object.values(metadataReportMap?.[suggestedResourceName]?.[suggestedFieldName] ?? {})?.some(
-                          ({ standardFieldName = null }) => !!suggestedFieldName && suggestedFieldName === standardFieldName
-                        )
-                      ) ?? false
+                const isSuggestedFieldPresent = ({ suggestedResourceName, suggestedFieldName }) =>
+                  !!(
+                    metadataReportMap?.[suggestedResourceName]?.[suggestedFieldName] ||
+                    Object.values(metadataReportMap?.[suggestedResourceName]?.[suggestedFieldName] ?? {})?.some(
+                      ({ standardFieldName = null }) => !!suggestedFieldName && suggestedFieldName === standardFieldName
+                    )
                   ) ?? false;
+
+                const hasAtLeastOneSuggestedField = fieldSuggestions.some(isSuggestedFieldPresent) ?? false;
+
+                if (hasAtLeastOneSuggestedField) {
+                  warnOnMissingRelatedElements({ level: 'field', resourceName, fieldName }, fieldSuggestions.filter(isSuggestedFieldPresent));
+                }
 
                 if (!hasAtLeastOneSuggestedField) {
                   POSSIBLE_VARIATIONS.fields.push(
@@ -638,6 +750,13 @@ const computeVariations = async ({
                       const hasAtLeastOneSuggestedLookupValue =
                         lookupValueSuggestions.some(isSuggestedLookupTargetPresent) ?? false;
 
+                      if (hasAtLeastOneSuggestedLookupValue) {
+                        warnOnMissingRelatedElements(
+                          { level: 'lookup', resourceName, fieldName, lookupValue },
+                          lookupValueSuggestions.filter(isSuggestedLookupTargetPresent)
+                        );
+                      }
+
                       if (!hasAtLeastOneSuggestedLookupValue) {
                         POSSIBLE_VARIATIONS.lookupValues.push(
                           ...(lookupValueSuggestions.flatMap(
@@ -762,6 +881,13 @@ const computeVariations = async ({
                       //iterate through suggestions and determine if at least one was found in the system
                       const hasAtLeastOneSuggestedLegacyODataValue =
                         legacyODataValueSuggestions.some(isSuggestedLookupTargetPresent) ?? false;
+
+                      if (hasAtLeastOneSuggestedLegacyODataValue) {
+                        warnOnMissingRelatedElements(
+                          { level: 'lookup', resourceName, fieldName, legacyODataValue },
+                          legacyODataValueSuggestions.filter(isSuggestedLookupTargetPresent)
+                        );
+                      }
 
                       if (!hasAtLeastOneSuggestedLegacyODataValue) {
                         POSSIBLE_VARIATIONS.legacyODataValues.push(
@@ -889,12 +1015,16 @@ const computeVariations = async ({
       console.log(`Time Taken: ${calculateElapsedTimeString(startTime)}`);
     }
 
+    const warnings = prepareWarnings(RELATED_WARNINGS);
+
     return {
       description: 'Data Dictionary Variations Report',
       version,
       generatedOn: new Date().toISOString(),
       fuzziness: parseFloat(fuzziness),
-      variations: prepareResults(POSSIBLE_VARIATIONS)
+      variations: prepareResults(POSSIBLE_VARIATIONS),
+      // additive, and only present when there is something to say: an existing reader sees the same report
+      ...(warnings.length ? { warnings } : {})
     };
   } catch (err) {
     console.error(err);
@@ -990,6 +1120,9 @@ const findVariations = async ({
         `  • Suggested Lookups: ${report?.variations?.lookups.length ?? 0}`,
         `  • Suggested Expansions: ${report?.variations?.expansions?.length ?? 0}`,
         `  • Suggested Complex Types: ${report?.variations?.complexTypes?.length ?? 0}`,
+        ...(report?.warnings?.length
+          ? [`\nWarnings (these do not change the result): ${report.warnings.length}`, ...report.warnings.map(({ message }) => `  • ${message}`)]
+          : []),
         '\nProcessing complete!\n',
         `Total runtime: ${calculateElapsedTimeString(START_TIME)}\n`
       ].join('\n')
@@ -1216,5 +1349,9 @@ module.exports = {
   normalizeDataElementName,
   classifySuggestionStrategy,
   getDDWikiUrl,
-  prepareResults
+  prepareResults,
+  // Additive: the related-element check, shared with the v2 /compute reimpl so both warn alike.
+  RELATED_ELEMENT_NOT_DECLARED,
+  getRelatedElementWarnings,
+  prepareWarnings
 };

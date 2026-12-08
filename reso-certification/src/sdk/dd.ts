@@ -355,12 +355,22 @@ export const runVariations = (config: DDConfig): PipelineStep<DDContext> => ({
     const metadataReportJson =
       ctx.metadataReport ??
       (ctx.metadataReportPath ? normalizeReportJson(JSON.parse(await readFile(ctx.metadataReportPath, 'utf8'))) : undefined);
-    const { variations, fuzziness } = await computeVariationsViaService({
+    const {
+      variations,
+      fuzziness,
+      warnings: reportWarnings
+    } = await computeVariationsViaService({
       metadataReportJson,
       version: ctx.version,
       ...(config.servicesAuthToken ? { bearerToken: config.servicesAuthToken } : {}),
       ...(config.fromCli ? { fromCli: true } : {})
     });
+
+    // Warnings are never variations: they are counted apart from `total`, so the step passes or fails
+    // exactly as it would without them. They are said in the summary and kept in the file, nothing more.
+    const warnings = Array.isArray(reportWarnings) ? reportWarnings : [];
+    const warningNote =
+      warnings.length > 0 ? `${warnings.length} warning${warnings.length === 1 ? '' : 's'} (do not change the result)` : undefined;
 
     const v = variations as Record<string, unknown[]>;
     const counts = {
@@ -400,7 +410,9 @@ export const runVariations = (config: DDConfig): PipelineStep<DDContext> => ({
         // it on the file so the UI can display "Match Sensitivity: N%".
         // Without this, the blender's `fuzziness ?? 0` fallback shows 0%.
         fuzziness: fuzziness as number | undefined,
-        ...(variations as Record<string, unknown>)
+        ...(variations as Record<string, unknown>),
+        // Additive, beside the buckets and never among them, and only present when there is one.
+        ...(warnings.length > 0 ? { warnings } : {})
       };
       await writeFile(variationsPath, JSON.stringify(reportBody, null, 2));
     }
@@ -410,13 +422,14 @@ export const runVariations = (config: DDConfig): PipelineStep<DDContext> => ({
         context: { ...ctx, variationsFound: true, variationsReport: variations },
         status: 'failed',
         errors: [`Found ${total} variation${total !== 1 ? 's' : ''} during testing${summaryDetail}`],
+        ...(warningNote ? { summary: warningNote } : {}),
         counts: { total, ...counts }
       };
     }
 
     return {
       context: { ...ctx, variationsFound: false },
-      summary: 'No variations found'
+      summary: warningNote ? `No variations found; ${warningNote}` : 'No variations found'
     };
   }
 });
