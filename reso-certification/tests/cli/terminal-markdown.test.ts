@@ -100,6 +100,55 @@ describe('inline Markdown', () => {
   });
 });
 
+describe('emphasis around code', () => {
+  const NOTE = '_Not found: `ExteriorColor`, `HouseColor`._';
+  const plain = (md: string): string => renderMarkdownForTerminal(md, PLAIN);
+  const styled = (md: string): string => renderMarkdownForTerminal(md, COLOR);
+  const ITALIC = ['\u001b[3m', '\u001b[23m'] as const;
+  const BOLD = ['\u001b[1m', '\u001b[22m'] as const;
+  const code = (text: string): string => `\u001b[36m${text}\u001b[39m`;
+
+  it('reads italics that enclose code spans, leaving no underscore behind', () => {
+    expect(plain(NOTE)).toBe('Not found: ExteriorColor, HouseColor.');
+    expect(plain('*Not found: `ExteriorColor`.*')).toBe('Not found: ExteriorColor.');
+  });
+
+  it('styles the note as italic and each code span inside it as code', () => {
+    expect(styled(NOTE)).toBe(`${ITALIC[0]}Not found: ${code('ExteriorColor')}, ${code('HouseColor')}.${ITALIC[1]}`);
+  });
+
+  it('reads bold that encloses a code span, and emphasis that is only a code span', () => {
+    expect(styled('**Use `$top` here**')).toBe(`${BOLD[0]}Use ${code('$top')} here${BOLD[1]}`);
+    expect(styled('_`ListPrice`_')).toBe(`${ITALIC[0]}${code('ListPrice')}${ITALIC[1]}`);
+  });
+
+  it('still never reads the inside of a code span for emphasis', () => {
+    expect(plain('_See `a_b` and `**c**`._')).toBe('See a_b and **c**.');
+    expect(plain('Use `_x_` and `y_z`')).toBe('Use _x_ and y_z');
+  });
+
+  it('reads emphasis beside a code span as it did, and leaves unmatched markers alone', () => {
+    expect(plain('`x` _em_ and *it* `y`')).toBe('x em and it y');
+    expect(plain('`x`_em_')).toBe('xem');
+    expect(plain('snake_`x`_case')).toBe('snake_x_case');
+    expect(plain('2 * `a` * 3')).toBe('2 * a * 3');
+  });
+
+  it('keeps the style on each line when the note wraps', () => {
+    const lines = renderMarkdownForTerminal(`_Not found: ${'`ExteriorColor`, '.repeat(8)}\`HouseColor\`._`, {
+      color: true,
+      width: 40
+    }).split('\n');
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.every(line => line.startsWith(ITALIC[0]) && balanced(line))).toBe(true);
+    expect(stripAnsi(lines.join(' '))).not.toContain('_');
+  });
+
+  it('shows a line that already holds a marker character, with its code spans', () => {
+    expect(plain('a \uE0000\uE001 `b` c')).toBe('a \uE0000\uE001 b c');
+  });
+});
+
 describe('blocks', () => {
   it('bullets a list, keeps numbers and joins an indented line to its item', () => {
     expect(renderMarkdownForTerminal('- one\n- two\n  continued\n  - nested', PLAIN)).toBe('• one\n• two continued\n  • nested');

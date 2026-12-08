@@ -86,12 +86,37 @@ const withLinks = (text: string, st: Styles): string =>
     })
     .join('');
 
-/** One line's inline Markdown. A code span is shown as written, styled as code, and never read for emphasis. */
-const renderInline = (text: string, st: Styles): string =>
-  text
-    .split(/(`[^`]+`)/)
-    .map(part => (/^`[^`]+`$/.test(part) ? st.code(part.slice(1, -1)) : withLinks(part, st)))
-    .join('');
+const CODE_SPAN = /(`[^`]+`)/;
+const isCodeSpan = (part: string): boolean => /^`[^`]+`$/.test(part);
+const asCode = (span: string, st: Styles): string => st.code(span.slice(1, -1));
+
+/** Two characters from the private use area, which ordinary text does not use, hold a code span's place by its number. */
+const HELD_OPEN = '\uE000';
+const HELD_CLOSE = '\uE001';
+const HELD = /\uE000(\d+)\uE001/g;
+
+/**
+ * One line's inline Markdown. A code span is shown as written, styled as code, and never read for emphasis.
+ *
+ * Emphasis may enclose code spans (_Not found: `A`, `B`._), so the line is read for emphasis whole: each code span
+ * gives up its place to a marker first and takes it back, styled as code, afterward. A marker is neither a word
+ * character nor a space, so emphasis next to a code span reads as it does at the edge of a line. A line with no code
+ * span never meets a marker. A line that already holds a marker character is read one piece at a time instead.
+ */
+const renderInline = (text: string, st: Styles): string => {
+  const parts = text.split(CODE_SPAN);
+  if (parts.length === 1) return withLinks(text, st);
+  if (text.includes(HELD_OPEN) || text.includes(HELD_CLOSE)) {
+    return parts.map(part => (isCodeSpan(part) ? asCode(part, st) : withLinks(part, st))).join('');
+  }
+  // Splitting on a captured pattern alternates: the pieces between code spans at even places, the code spans at odd.
+  const spans = parts.filter((_, at) => at % 2 === 1);
+  const held = parts.map((part, at) => (at % 2 === 1 ? `${HELD_OPEN}${(at - 1) / 2}${HELD_CLOSE}` : part)).join('');
+  return withLinks(held, st).replace(HELD, (marker, n: string) => {
+    const span = spans[Number(n)];
+    return span === undefined ? marker : asCode(span, st);
+  });
+};
 
 // ── Wrapping ────────────────────────────────────────────────────────────────────────────────────────
 
