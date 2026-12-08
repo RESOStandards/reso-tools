@@ -10,7 +10,7 @@
  * the environment or the `.env`. Nothing is sent without one.
  */
 
-import { type AskAnswer, type AskTurn, askAssistant, isAskFailure } from '../assistant/ask.js';
+import { type AskAnswer, type AskTurn, askAssistant, isSignInRefusal } from '../assistant/ask.js';
 import { ensureHttps } from '../sdk/common.js';
 import {
   CERT_API_TOKEN_VARIABLE,
@@ -127,8 +127,11 @@ export const withoutRepeats = (onStatus: (text: string) => void): ((text: string
   };
 };
 
-/** 0 answered; 1 the Assistant refused this credential or account; 2 anything else. */
+/**
+ * 0 answered; 1 the Assistant refused this credential or account; 2 anything else. A question stopped before it
+ * reached the Assistant is 2: nothing was decided about the credential, so a script that signs in again on 1 must not.
+ */
 export const askExitCode = (error?: unknown): number => {
   if (error === undefined) return 0;
-  return isAskFailure(error) && (error.status === 401 || error.status === 403) ? 1 : 2;
+  return isSignInRefusal(error) ? 1 : 2;
 };

@@ -6,6 +6,7 @@
  * are synthetic.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { STOPPED_BEFORE_ASSISTANT } from '../../src/assistant/ask.js';
 import { HISTORY_TURNS, MAX_CODE_ATTEMPTS, SHELL_EXIT, type ShellIo, describeSession, runShell } from '../../src/cli/shell-command.js';
 import { CODE_NOT_ACCEPTED, SIGN_IN_ENDED } from '../../src/sign-in/sign-in.js';
 import type { SignedInSession } from '../../src/sign-in/signed-in-session.js';
@@ -291,6 +292,23 @@ describe('who may ask', () => {
     await runShell({ io: term.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch });
     expect(term.noted.some(line => line.startsWith('The Assistant did not accept this sign-in:'))).toBe(true);
     expect(term.printed).toHaveLength(1);
+  });
+
+  it('says a question stopped before the Assistant is not a sign-in problem, and keeps the session for the next one', async () => {
+    const page = (): Response => new Response('<html></html>', { status: 403, headers: { 'Content-Type': 'text/html' } });
+    const replies = [page];
+    const { fetch, calls, routes } = services({ ask: () => replies.shift()?.() });
+    const term = scripted([EMAIL, CODE, 'Stopped on the way', 'Asked again']);
+    const exit = await runShell({ io: term.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch });
+    expect(term.noted).toContain(STOPPED_BEFORE_ASSISTANT);
+    expect(term.everything()).not.toContain('did not accept this sign-in');
+    expect(term.noted.some(line => line.startsWith('Error:'))).toBe(false);
+    expect(questionsSent(calls).map(sent => sent.question)).toEqual(['Stopped on the way', 'Asked again']);
+    expect(questionsSent(calls)[1]?.history).toBeUndefined();
+    expect(term.printed).toHaveLength(1);
+    expect(routes().filter(route => route === 'DELETE /api/v1/session')).toHaveLength(1);
+    expect(routes().at(-1)).toBe('DELETE /api/v1/session');
+    expect(exit).toBe(SHELL_EXIT.left);
   });
 });
 

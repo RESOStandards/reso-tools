@@ -6,7 +6,7 @@
  * before sending anything. Credentials here are synthetic.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { askFailure } from '../../src/assistant/ask.js';
+import { STOPPED_BEFORE_ASSISTANT, askFailure, isSignInRefusal, isStoppedBeforeAssistant } from '../../src/assistant/ask.js';
 import {
   ASSISTANT_ORIGIN_VARIABLE,
   DEFAULT_ASSISTANT_ORIGIN,
@@ -124,6 +124,43 @@ describe('refusals', () => {
     const error = await runAsk({ question: 'q', env: ENV, fetch }).catch((e: unknown) => e);
     expect(error).toMatchObject({ status: 401 });
     expect(String((error as Error).message)).toMatch(/did not accept the credential/);
+    expect(askExitCode(error)).toBe(1);
+  });
+
+  it('reads a 403 that is an HTML page as a question that never arrived, not as a sign-in problem', async () => {
+    const page = '<html><body>{"error":"words from the page"}</body></html>';
+    const response = new Response(page, { status: 403, headers: { 'Content-Type': 'Text/HTML; charset=UTF-8' } });
+    const error = await runAsk({ question: 'q', env: ENV, fetch: stub(response) }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 403, beforeAssistant: true, message: STOPPED_BEFORE_ASSISTANT });
+    expect(STOPPED_BEFORE_ASSISTANT).toBe(
+      'The question was stopped before it reached the Assistant. This is not a sign-in problem. Try again in a moment.'
+    );
+    expect(isSignInRefusal(error)).toBe(false);
+    expect(askExitCode(error)).toBe(2);
+  });
+
+  it('decides that by the status and the Content-Type alone, never by reading the page', async () => {
+    const read = vi.fn(async () => '<html></html>');
+    const response = new Response('<html></html>', { status: 403, headers: { 'Content-Type': 'text/html' } });
+    Object.assign(response, { text: read, json: read, arrayBuffer: read, blob: read, formData: read });
+    const error = await runAsk({ question: 'q', env: ENV, fetch: stub(response) }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ beforeAssistant: true });
+    expect(read).not.toHaveBeenCalled();
+    expect(isStoppedBeforeAssistant(403, 'text/html')).toBe(true);
+    expect(isStoppedBeforeAssistant(403, ' text/html;charset=utf-8')).toBe(true);
+    expect(isStoppedBeforeAssistant(403, 'application/json')).toBe(false);
+    expect(isStoppedBeforeAssistant(403, 'application/xhtml+xml, text/html')).toBe(false);
+    expect(isStoppedBeforeAssistant(403, null)).toBe(false);
+    expect(isStoppedBeforeAssistant(401, 'text/html')).toBe(false);
+    expect(isStoppedBeforeAssistant(503, 'text/html')).toBe(false);
+  });
+
+  it('keeps the Assistant’s own 403, which is JSON, as an account that is not admitted', async () => {
+    const response = new Response('{}', { status: 403, headers: { 'Content-Type': 'application/json' } });
+    const error = await runAsk({ question: 'q', env: ENV, fetch: stub(response) }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 403, message: 'This account is not admitted to the Assistant, which is in a closed beta.' });
+    expect((error as { beforeAssistant?: boolean }).beforeAssistant).toBeUndefined();
+    expect(isSignInRefusal(error)).toBe(true);
     expect(askExitCode(error)).toBe(1);
   });
 

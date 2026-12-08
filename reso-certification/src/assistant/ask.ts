@@ -7,6 +7,11 @@
  * it arrives, and returns the answer. A response that is not a stream (a refusal at a gateway, or a deployment that
  * does not stream) is read as one JSON body.
  *
+ * One refusal is not the Assistant's at all. Its address sits behind a content delivery network and a web application
+ * firewall, and a request stopped there comes back as a 403 with an HTML page, where the Assistant's own refusals are
+ * JSON. That one is told apart by its status and its `Content-Type` alone, its body never read, and is reported as a
+ * question that did not arrive rather than as a credential or an account that was refused.
+ *
  * The client carries no Assistant logic. The service decides what the caller may see from the identity behind the
  * credential, which the caller brings: it is sent only as the bearer to the origin given, and never appears in an
  * error or in anything returned.
@@ -14,6 +19,13 @@
 
 export const ASK_PATH = '/ask';
 export const NDJSON = 'application/x-ndjson';
+export const HTML = 'text/html';
+const FORBIDDEN = 403;
+const UNAUTHORIZED = 401;
+
+/** What a person is told when the question was stopped in front of the Assistant. */
+export const STOPPED_BEFORE_ASSISTANT =
+  'The question was stopped before it reached the Assistant. This is not a sign-in problem. Try again in a moment.';
 
 /** One earlier turn of the conversation, so a follow-up question is read in context. */
 export interface AskTurn {
@@ -67,12 +79,29 @@ export interface AskOptions {
 /** An error from asking: `status` is the Assistant's HTTP status, or 0 when no answer arrived at all. */
 export interface AskFailure extends Error {
   readonly status: number;
+  /** True when the request was stopped in front of the Assistant, which never saw the question or the credential. */
+  readonly beforeAssistant?: boolean;
 }
 
-export const askFailure = (status: number, message: string): AskFailure => Object.assign(new Error(message), { status });
+export const askFailure = (status: number, message: string, beforeAssistant = false): AskFailure =>
+  Object.assign(new Error(message), { status, ...(beforeAssistant ? { beforeAssistant } : {}) });
 
 export const isAskFailure = (value: unknown): value is AskFailure =>
   value instanceof Error && typeof (value as { status?: unknown }).status === 'number';
+
+/**
+ * True for a refusal from in front of the Assistant: a 403 whose `Content-Type` starts with `text/html`. Decided by
+ * the status and the header only. The Assistant's own refusals are JSON.
+ */
+export const isStoppedBeforeAssistant = (status: number, contentType: string | null | undefined): boolean =>
+  status === FORBIDDEN && (contentType ?? '').trim().toLowerCase().startsWith(HTML);
+
+/**
+ * True when the Assistant itself refused the credential (401) or the account (403). A request stopped in front of the
+ * Assistant is not one: it says nothing about who is asking.
+ */
+export const isSignInRefusal = (error: unknown): error is AskFailure =>
+  isAskFailure(error) && error.beforeAssistant !== true && (error.status === UNAUTHORIZED || error.status === FORBIDDEN);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -116,8 +145,9 @@ export const readAnswer = (body: unknown): AskAnswer | undefined => {
 export const failureMessage = (status: number, body: unknown): string => {
   const said = isRecord(body) ? (nonEmpty(body.error) ?? nonEmpty(body.message)) : undefined;
   if (said !== undefined) return said;
-  if (status === 401) return 'The Assistant did not accept the credential. Sign in again, or check that the credentials file is current.';
-  if (status === 403) return 'This account is not admitted to the Assistant, which is in a closed beta.';
+  if (status === UNAUTHORIZED)
+    return 'The Assistant did not accept the credential. Sign in again, or check that the credentials file is current.';
+  if (status === FORBIDDEN) return 'This account is not admitted to the Assistant, which is in a closed beta.';
   return `The Assistant answered with status ${status}.`;
 };
 
@@ -199,6 +229,12 @@ export const askAssistant = async (options: AskOptions): Promise<AskAnswer> => {
       if (value.type === 'result') results.push(value);
     });
     return answerFromResult(results.at(-1));
+  }
+
+  if (isStoppedBeforeAssistant(response.status, response.headers.get('content-type'))) {
+    // The page is not the Assistant's and is never read: it is let go so the connection is not held open.
+    await response.body?.cancel().catch(() => undefined);
+    throw askFailure(response.status, STOPPED_BEFORE_ASSISTANT, true);
   }
 
   const body = (await response.json().catch(() => undefined)) as unknown;

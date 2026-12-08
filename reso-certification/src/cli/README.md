@@ -661,7 +661,8 @@ reso-cert ask --json "What is the format of the variations report?"
   and is never printed.
 - **Nothing is sent** without a credential.
 - **Exit codes:** 0 answered; 1 the Assistant did not accept the credential, or does not admit the account; 2 anything
-  else.
+  else. A question stopped before it reached the Assistant (a 403 that is an HTML page, not the Assistant's JSON) is 2:
+  it is not a sign-in problem, and trying again in a moment is the remedy.
 
 ### `shell`
 
