@@ -34,6 +34,44 @@
   testing rules. `warnings` is a new field beside `variations`, present only when there is one, and every other
   field of the report is as it was.
 
+## MCP Server 0.10.0 – 2026-12-08
+
+`reso-mcp-server 0.10.0`
+
+### Sign In to RESO by Email for the Ask Tool
+
+- **A person with no credentials file can sign in by email.** `authorize` takes a new `reso` flag and an `email`:
+  RESO emails a code, as it does for `reso-cert shell`. `ask` then uses the sign-in before any other credential,
+  passing its access token to the command through the environment. The credentials file works as before, with no
+  sign-in.
+- **The code is typed into a page on the person's own computer, never into the chat.** The MCP server serves a
+  one-time sign-in page at `http://127.0.0.1:<port>/sign-in/<id>`, and the code goes from that page to the server
+  and on to RESO. It is never a tool argument, never in a result and never passes through the MCP client. The MCP
+  specification says a server must not ask for a secret that grants access with form mode elicitation and must use
+  URL mode, and an emailed code is such a secret.
+- **A client that supports MCP elicitation in URL mode opens the page for the person.** It shows the address, asks
+  whether to open it and is told when the page has finished. Claude Code does this from version 2.1.287. Any other
+  client shows the link in the assistant's reply, to open in a browser on the same computer. The Claude desktop app
+  was reported, as of 2026-12-08, not to declare elicitation to a local server, so it shows the link.
+- **The page answers only to the person at that computer.** It listens on the loopback address only, on a port the
+  operating system picks, and only while a sign-in is pending. Its address carries a one-time id of 256 random
+  bits, and the id alone signs nobody in. It answers only requests addressed to `127.0.0.1` or `localhost` at its
+  own port, refuses a form posted from another origin, is never stored, and runs no script. Three wrong codes close
+  it, and it expires after 10 minutes.
+- **Asking again does not email again.** A second `authorize` call for the same address while the page is open
+  gives the same page. `authorize` with `reso` and no `email` says who is signed in, and never a token.
+- **The sign-in lives in memory only.** Its access token is renewed while the server runs, and it is revoked when the
+  server's input closes or the process is stopped. No token is written to disk or returned. A person the Cert API
+  refuses member services to is told so and keeps no sign-in, and the Assistant still decides on each question.
+- `RESO_CERT_API_ORIGIN` names a Cert API other than `https://cert-api.reso.org`, for testing. It must be `https`,
+  or `http` on the loopback address.
+- The sign-in transport is a copy of `reso-certification/src/sign-in/sign-in.ts`, which is not in the published
+  `reso-certification` 0.13.1. A test fails when the copy and its source differ.
+- The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) describes it under Signing In by Email.
+- Tests: 237 in the package (85 new), 4,126 across the repository.
+
+---
+
 ## MCP Server 0.9.0 – 2026-12-08
 
 `reso-mcp-server 0.9.0`
@@ -50,27 +88,14 @@
   credentials file downloaded from the certification site, else `CERTIFICATION_API_KEY`. These are separate from the
   `RESO_` variables, which are the Web API server's credential.
 - **Without a credential the tool stays listed and sends nothing.** It returns how to add the credential to the
-  credentials file, names the sign-in below, and tells the AI not to ask for either in the chat.
-- **A person with no credentials file can sign in by email.** `authorize` takes a new `reso` flag and an `email`:
-  RESO emails a code, as it does for `reso-cert shell`, and the MCP client prompts the person for it through MCP
-  elicitation. The code goes from that prompt to the server. It is never a tool argument, never in a result, and the
-  AI is never asked to collect it. `ask` then uses the sign-in before any other credential, passing its access token
-  to the command through the environment.
-- **The sign-in lives in memory only.** Its access token is renewed while the server runs, and it is revoked when the
-  server's input closes or the process is stopped. No token is written to disk or returned. A person the Cert API
-  refuses member services to is told so and keeps no sign-in, and the Assistant still decides on each question.
-- **A client that cannot prompt is sent nothing.** When the client did not declare form elicitation, no code is
-  requested and the result points to the credentials file. Claude Code prompts in the terminal. The Claude desktop
-  app was reported, as of 2026-12-08, not to declare elicitation to a local server.
-- The sign-in transport is a copy of `reso-certification/src/sign-in/sign-in.ts`, which is not in the published
-  `reso-certification` 0.13.1. A test fails when the copy and its source differ.
+  credentials file, and tells the AI not to ask for it in the chat.
 - **The question, and anything included in it, is sent to RESO's Assistant.** Include only what the question needs.
   The person's data license terms apply to any data in it.
 - The Assistant's address is `https://assistant.reso.org/api`; `RESO_ASSISTANT_ORIGIN` names another.
 - The question is asked by the `reso-cert ask` command of `reso-certification`, which this package already depends
   on, so the request and the sign-in have one implementation. No `reso-certification` release is needed.
 - The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) has a section on it, Asking RESO's Assistant.
-- Tests: 196 in the package (73 new), 4,085 across the repository.
+- Tests: 152 in the package (29 new), 4,041 across the repository.
 
 ### A correction to the 0.8.0 entry
 

@@ -89,7 +89,7 @@ const PROGRESS_NOTIFICATION = 'notifications/progress' as const;
 const server = new McpServer(
   {
     name: 'reso-mcp-server',
-    version: '0.9.0'
+    version: '0.10.0'
   },
   { instructions: SERVER_INSTRUCTIONS }
 );
