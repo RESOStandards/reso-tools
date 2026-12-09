@@ -76,7 +76,7 @@
 
 `reso-mcp-server 0.9.0`
 
-### Ask RESO's Assistant from an AI client
+### Ask RESO's Assistant from an AI Client
 
 - **A new `ask` tool** puts a follow-up question to [RESO's Assistant](https://tools.reso.org/guides/reso-assistant/)
   after data comes back from a server: how the industry uses a field or its values, what a Data Dictionary element
@@ -97,7 +97,7 @@
 - The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) has a section on it, Asking RESO's Assistant.
 - Tests: 152 in the package (29 new), 4,041 across the repository.
 
-### A correction to the 0.8.0 entry
+### A Correction to the 0.8.0 Entry
 
 The entry below says 0.8.0 is published to npm. It was not: on 2026-12-08 the npm registry answered 404 for
 `@reso-standards/reso-mcp-server`. 0.9.0 is the first version of the package on npm, and the `npx` command in that
