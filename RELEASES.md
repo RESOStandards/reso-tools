@@ -50,14 +50,27 @@
   credentials file downloaded from the certification site, else `CERTIFICATION_API_KEY`. These are separate from the
   `RESO_` variables, which are the Web API server's credential.
 - **Without a credential the tool stays listed and sends nothing.** It returns how to add the credential to the
-  credentials file, and tells the AI not to ask for it in the chat.
+  credentials file, names the sign-in below, and tells the AI not to ask for either in the chat.
+- **A person with no credentials file can sign in by email.** `authorize` takes a new `reso` flag and an `email`:
+  RESO emails a code, as it does for `reso-cert shell`, and the MCP client prompts the person for it through MCP
+  elicitation. The code goes from that prompt to the server. It is never a tool argument, never in a result, and the
+  AI is never asked to collect it. `ask` then uses the sign-in before any other credential, passing its access token
+  to the command through the environment.
+- **The sign-in lives in memory only.** Its access token is renewed while the server runs, and it is revoked when the
+  server's input closes or the process is stopped. No token is written to disk or returned. A person the Cert API
+  refuses member services to is told so and keeps no sign-in, and the Assistant still decides on each question.
+- **A client that cannot prompt is sent nothing.** When the client did not declare form elicitation, no code is
+  requested and the result points to the credentials file. Claude Code prompts in the terminal. The Claude desktop
+  app was reported, as of 2026-12-08, not to declare elicitation to a local server.
+- The sign-in transport is a copy of `reso-certification/src/sign-in/sign-in.ts`, which is not in the published
+  `reso-certification` 0.13.1. A test fails when the copy and its source differ.
 - **The question, and anything included in it, is sent to RESO's Assistant.** Include only what the question needs.
   The person's data license terms apply to any data in it.
 - The Assistant's address is `https://assistant.reso.org/api`; `RESO_ASSISTANT_ORIGIN` names another.
 - The question is asked by the `reso-cert ask` command of `reso-certification`, which this package already depends
   on, so the request and the sign-in have one implementation. No `reso-certification` release is needed.
 - The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) has a section on it, Asking RESO's Assistant.
-- Tests: 152 in the package (29 new), 4,041 across the repository.
+- Tests: 196 in the package (73 new), 4,085 across the repository.
 
 ### A correction to the 0.8.0 entry
 
