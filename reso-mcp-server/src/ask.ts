@@ -71,7 +71,7 @@ const NEVER_IN_CHAT =
 export const ASK_HOW_TO_ADD_CREDENTIAL = `To set it up, the person adds the three lines of the credentials file downloaded from certification.reso.org (${ASK_CLIENT_CREDENTIAL_NAMES.join(', ')}) to the file the MCP server is started with (--credentials <path>), then restarts the MCP server.`;
 
 /** The other way to ask: a sign-in by emailed code, for a person with no API credential. */
-export const ASK_SIGN_IN_HINT = `A person with no credentials file can sign in to RESO by email instead: call ${AUTHORIZE_TOOL_NAME} with ${ARG_RESO} set to true and their ${ARG_EMAIL} address. RESO emails a code, and the MCP client prompts the person for it. Never ask for that code in the chat.`;
+export const ASK_SIGN_IN_HINT = `A person with no credentials file can sign in to RESO by email instead: call ${AUTHORIZE_TOOL_NAME} with ${ARG_RESO} set to true and their ${ARG_EMAIL} address. RESO emails a code, and the person types it into a sign-in page this MCP server serves on their own computer. Never ask for that code in the chat.`;
 
 /** Returned when the server has no RESO credential and nobody is signed in. Nothing is sent. */
 export const ASK_NO_CREDENTIAL_MESSAGE = `The ${ASK_TOOL_NAME} tool needs a RESO credential or a RESO sign-in, and this MCP server has neither, so nothing was sent. ${ASK_HOW_TO_ADD_CREDENTIAL} ${ASK_SIGN_IN_HINT} ${NEVER_IN_CHAT}`;

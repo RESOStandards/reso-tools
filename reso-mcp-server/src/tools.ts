@@ -86,7 +86,7 @@ const authProperties = {
  * The second job of `authorize`, said for an AI client. It names the two things to pass and says twice, in different
  * words, that the code is not one of them: the schema has no argument for a code, and this is why.
  */
-const RESO_SIGN_IN_NOTE = `With ${ARG_RESO} set to true and the person's ${ARG_EMAIL} address, it does a different job: it signs the person in to RESO so the ${ASK_TOOL_NAME} tool can ask as them. RESO emails the person a code, and the MCP client itself prompts them for it. Pass only ${ARG_RESO} and ${ARG_EMAIL}. Never ask for the code in the chat and never pass one, because no argument takes it. If the client cannot prompt, the tool sends nothing and says what to do instead. The sign-in is held in the MCP server's memory, is never returned, and ends when the server stops.`;
+const RESO_SIGN_IN_NOTE = `With ${ARG_RESO} set to true and the person's ${ARG_EMAIL} address, it does a different job: it signs the person in to RESO so the ${ASK_TOOL_NAME} tool can ask as them. RESO emails the person a code, and the person types it into a sign-in page this MCP server serves on their own computer. Where the client can, it offers to open the page; otherwise the result holds the page's link to show the person. Pass only ${ARG_RESO} and ${ARG_EMAIL}. Never ask for the code in the chat and never pass one, because no argument takes it. A second call with the same ${ARG_EMAIL} while the page is open gives the same page and emails no new code. With ${ARG_RESO} and no ${ARG_EMAIL} it says who is signed in to RESO, if anyone. The sign-in is held in the MCP server's memory, is never returned, and ends when the server stops.`;
 
 export const authorizeTool: ToolDef = {
   name: AUTHORIZE_TOOL_NAME,
@@ -99,7 +99,7 @@ export const authorizeTool: ToolDef = {
       scope: { type: 'string', description: `OAuth2 scope, overriding ${ENV_SCOPE} for this one call. Optional.` },
       [ARG_RESO]: {
         type: 'boolean',
-        description: `Set to true to sign the person in to RESO for the ${ASK_TOOL_NAME} tool, instead of checking the Web API server's credential. Needs ${ARG_EMAIL}. Optional.`
+        description: `Set to true to sign the person in to RESO for the ${ASK_TOOL_NAME} tool, instead of checking the Web API server's credential. With ${ARG_EMAIL} it starts a sign-in; without, it says who is signed in. Optional.`
       },
       [ARG_EMAIL]: {
         type: 'string',

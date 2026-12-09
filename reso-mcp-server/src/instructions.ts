@@ -23,5 +23,5 @@ export const SERVER_INSTRUCTIONS = [
   '',
   "When the person wants to know more than the data says, such as what a field means, how the industry uses a value or what RESO workgroups decided, the ask tool puts the question to RESO's Assistant. What is in the question is sent to RESO, so include only what the question needs, and pass on the sources and anything the answer says could not be confirmed.",
   '',
-  'Credentials live in this server environment. Do not ask the person for a token, a client id or a secret, and do not put one in a tool call. If a call fails for want of a credential, name the environment variable that is missing. A code RESO emails for sign-in is typed into a prompt the MCP client shows, never into the chat.'
+  'Credentials live in this server environment. Do not ask the person for a token, a client id or a secret, and do not put one in a tool call. If a call fails for want of a credential, name the environment variable that is missing. A code RESO emails for sign-in is typed into the sign-in page this server serves on the computer it runs on, never into the chat.'
 ].join('\n');

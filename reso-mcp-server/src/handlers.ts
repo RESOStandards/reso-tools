@@ -690,7 +690,7 @@ export const handleMetadataReport = async (args: Record<string, unknown>): Promi
 
 // ── Handler Map ──
 
-/** What a handler may use besides its arguments. Only `ask` reports progress, and only `authorize` prompts. */
+/** What a handler may use besides its arguments. `ask` and `authorize` report progress, and only `authorize` has a page opened. */
 export type HandlerContext = AskContext & ResoSignInContext;
 
 export const handlers: Readonly<Record<string, (args: Record<string, unknown>, context?: HandlerContext) => Promise<HandlerResult>>> = {

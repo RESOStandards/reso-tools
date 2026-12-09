@@ -15,12 +15,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { codePromptFor } from './code-prompt.js';
 import { envFileFailureMessage, loadEnvFileFrom } from './env-file.js';
 import { type HandlerContext, handlers } from './handlers.js';
 import { SERVER_INSTRUCTIONS } from './instructions.js';
 import { resoSessions } from './reso-session.js';
 import { endSessionOnShutdown } from './shutdown.js';
+import { signInLinkFor } from './sign-in-link.js';
+import { signInPages } from './sign-in-page.js';
 import { type ToolScope, toolsForScope } from './tools.js';
 
 /** Parse CLI args for --scope flag. */
@@ -106,8 +107,8 @@ for (const tool of tools) {
     },
     async (args, extra) => {
       const progressToken = extra._meta?.progressToken;
-      // Present only when this client said it can prompt a person, so a sign-in code is never asked for in the chat.
-      const promptForCode = codePromptFor(server.server, extra.signal);
+      // Present only when this client said it can open a page for a person. The sign-in code is typed into that page.
+      const link = signInLinkFor(server.server, extra.signal);
       const context: HandlerContext = {
         ...(progressToken === undefined
           ? {}
@@ -115,7 +116,8 @@ for (const tool of tools) {
               progress: (progress: number, message: string) =>
                 extra.sendNotification({ method: PROGRESS_NOTIFICATION, params: { progressToken, progress, message } })
             }),
-        ...(promptForCode === undefined ? {} : { promptForCode })
+        ...(link === undefined ? {} : { link }),
+        signal: extra.signal
       };
       const handler = handlers[tool.name];
       if (!handler) {
@@ -137,8 +139,12 @@ for (const tool of tools) {
   );
 }
 
-// A RESO sign-in lives in memory only, and is revoked when the client closes the input or the process is stopped.
-endSessionOnShutdown(() => resoSessions.end());
+// A RESO sign-in lives in memory only, and is revoked when the client closes the input or the process is stopped. A
+// sign-in page still open is closed first, and its listener with it, so nothing is signed in after the sign-out.
+endSessionOnShutdown(async () => {
+  await signInPages.close();
+  return resoSessions.end();
+});
 
 // Start the server
 const transport = new StdioServerTransport();
