@@ -207,11 +207,11 @@ Each has one job.
 
 | File | Lines | Job | RESO imports |
 |---|---|---|---|
-| `src/index.ts` | 115 | MCP protocol wiring | **none** |
-| `src/tools.ts` | 316 | tool schemas, declarations only | the credential *names* |
-| `src/handlers.ts` | 641 | credential resolution and ten handlers | eleven symbols |
-| `src/auth-env.ts` | 59 | the credential names, declared once | none |
-| `src/instructions.ts` | 25 | what to tell the AI, declared once | none |
+| `src/index.ts` | 151 | MCP protocol wiring | **none** |
+| `src/tools.ts` | 382 | tool schemas, declarations only | the credential *names* |
+| `src/handlers.ts` | 708 | credential resolution and ten handlers | eleven symbols |
+| `src/auth-env.ts` | 70 | the credential names, declared once | none |
+| `src/instructions.ts` | 27 | what to tell the AI, declared once | none |
 
 The borrowed surface is eleven symbols for ten of the eleven tools, all but one of them static:
 
@@ -236,15 +236,27 @@ environment, so the request to RESO's Assistant and the sign-in stay in the one 
 has them. It checks only that a credential is present, and says how to add one when it is not.
 
 `authorize` with `reso` set to true signs a person in to RESO for `ask`, with the emailed code
-`reso-cert shell` uses. `src/reso-sign-in.ts` asks the Cert API to email the code, `src/code-prompt.ts`
-has the MCP client prompt the person for it through MCP elicitation, and `src/reso-session.ts` holds
-the tokens in memory, renews the access token and revokes the sign-in when the server stops
-(`src/shutdown.ts`). The code is the answer to a request the server sends the client. It is not a
-tool argument and not a tool result, and a client that did not declare form elicitation is sent no
-request at all. `src/reso-sign-in-transport.ts` is a copy of the command line's transport, because
-the published `@reso-standards/reso-certification` 0.13.1 does not carry it.
+`reso-cert shell` uses. `src/reso-sign-in.ts` asks the Cert API to email the code and checks the
+code that is typed. `src/sign-in-page.ts` serves the page it is typed into: a `node:http` listener
+bound to `127.0.0.1` on a port the operating system picks, open only while a sign-in is pending,
+with a one-time id of 256 random bits in the page's path. `src/sign-in-link.ts` asks a client that
+declared MCP elicitation in URL mode to open the page, and tells it when the page has finished.
+Any other client is given the link in the tool result. `src/reso-session.ts` holds the tokens in
+memory, renews the access token and revokes the sign-in when the server stops (`src/shutdown.ts`).
 
-In `handlers.ts` the first handler starts at line 361, so the ten handlers share the last 280 lines
+The code goes from the person's browser to the page and on to the Cert API. It is not a tool
+argument, not a tool result and not an answer to an elicitation request, so it passes through
+neither the conversation nor the MCP client. The MCP specification requires this of a secret that
+grants access: form mode elicitation must not ask for one, and URL mode is the mode for it. The page
+answers only when the `Host` header is `127.0.0.1` or `localhost` at its own port, which refuses a
+name pointed at the computer from outside (DNS rebinding), and refuses a `POST` whose `Origin` is
+another origin. Its responses are not stored, carry a Content-Security-Policy of `default-src 'none'`
+with inline style only, and load nothing. The id finds the page and signs nobody in: the code is
+still required, three wrong codes close the page, and it expires after 10 minutes.
+`src/reso-sign-in-transport.ts` is a copy of the command line's transport, because the published
+`@reso-standards/reso-certification` 0.13.1 does not carry it.
+
+In `handlers.ts` the first handler starts at line 377, so the ten handlers share the last 330 lines
 and everything above them is imports, result helpers and credential resolution. Credential
 resolution is the bulk of it, and the one part that is genuinely this package's own work.
 

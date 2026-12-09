@@ -146,16 +146,28 @@ With `reso` set to true and an email address it does a second job: it signs the 
 
 ```
 authorize({ reso: true, email })
-→ who is signed in, or why not
+→ who is signed in, why not, or the link to the sign-in page
 ```
 
-RESO emails a code to the address, as it does for `reso-cert shell`, and the MCP client prompts the person for it
-through MCP elicitation. The code goes from that prompt to the server. It is not a tool argument, it is not in the
-result, and the AI is never asked to collect it. A client that did not declare form elicitation gets no prompt: the
-tool then asks RESO for nothing and points to the credentials file. The sign-in is held in the server's memory, its
-access token is renewed while the server runs, and it is revoked when the server's input closes or the process is
-stopped. No token is written to disk or returned. A person the Cert API refuses member services to is told so, and
-no sign-in is kept.
+RESO emails a code to the address, as it does for `reso-cert shell`. The person types the code into a sign-in page
+the MCP server serves on their own computer, at `http://127.0.0.1:<port>/sign-in/<one-time id>`, and the code goes
+from that page to the server. It is not a tool argument, it is not in a result, and the AI is never asked to collect
+it. A client that declared MCP elicitation in URL mode is asked to open the page and is told when it has finished;
+any other client gets the link in the result, for the person to open in a browser on the same computer. A second
+call with the same address while the page is open gives the same page and emails no second code.
+
+```
+authorize({ reso: true })
+→ who is signed in to RESO, or that nobody is
+```
+
+The page allows three wrong codes and lasts 10 minutes. It is served only on the loopback address, answers only
+requests addressed to `127.0.0.1` or `localhost` at its own port, refuses a form posted from another origin, and
+runs no script. The listener is open only while a sign-in is pending. The sign-in is held in the server's memory,
+its access token is renewed while the server runs, and it is revoked when the server's input closes or the process
+is stopped. No token is written to disk or returned. A person the Cert API refuses member services to is told so,
+and no sign-in is kept. `RESO_CERT_API_ORIGIN` replaces the Cert API's address, `https://cert-api.reso.org`, for
+testing.
 
 ### query
 
