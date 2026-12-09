@@ -34,6 +34,39 @@
   testing rules. `warnings` is a new field beside `variations`, present only when there is one, and every other
   field of the report is as it was.
 
+## MCP Server 0.9.0 – 2026-12-08
+
+`reso-mcp-server 0.9.0`
+
+### Ask RESO's Assistant from an AI client
+
+- **A new `ask` tool** puts a follow-up question to [RESO's Assistant](https://tools.reso.org/guides/reso-assistant/)
+  after data comes back from a server: how the industry uses a field or its values, what a Data Dictionary element
+  means and the rules for it, or what RESO workgroups have discussed and decided.
+- **The answer comes with its sources** and with any statements a reviewer could not confirm, as structured content
+  and as text. An answer can take up to a minute, sometimes a little longer, and the call is stopped after three minutes.
+- **The credential is the one `reso-cert ask` uses**, read from the server's environment or its `--credentials` file
+  and never from a tool argument: `CERT_API_TOKEN`, else `TOKEN_URI`, `CLIENT_ID` and `CLIENT_SECRET` from the
+  credentials file downloaded from the certification site, else `CERTIFICATION_API_KEY`. These are separate from the
+  `RESO_` variables, which are the Web API server's credential.
+- **Without a credential the tool stays listed and sends nothing.** It returns how to add the credential to the
+  credentials file, and tells the AI not to ask for it in the chat.
+- **The question, and anything included in it, is sent to RESO's Assistant.** Include only what the question needs.
+  The person's data license terms apply to any data in it.
+- The Assistant's address is `https://assistant.reso.org/api`; `RESO_ASSISTANT_ORIGIN` names another.
+- The question is asked by the `reso-cert ask` command of `reso-certification`, which this package already depends
+  on, so the request and the sign-in have one implementation. No `reso-certification` release is needed.
+- The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) has a section on it, Asking RESO's Assistant.
+- Tests: 152 in the package (29 new), 4,041 across the repository.
+
+### A correction to the 0.8.0 entry
+
+The entry below says 0.8.0 is published to npm. It was not: on 2026-12-08 the npm registry answered 404 for
+`@reso-standards/reso-mcp-server`. 0.9.0 is the first version of the package on npm, and the `npx` command in that
+entry works from this release.
+
+---
+
 ## MCP Server 0.8.0 – 2026-11-19
 
 `reso-mcp-server 0.8.0`
