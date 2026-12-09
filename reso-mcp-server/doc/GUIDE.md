@@ -567,6 +567,8 @@ These three names have no `RESO_` prefix. They are the credential for RESO's own
 
 Two other variables work in place of those three: `CERT_API_TOKEN`, a bearer token for RESO's services, or `CERTIFICATION_API_KEY` beside `TOKEN_URI`, for a setup made for the older tools. `RESO_ASSISTANT_ORIGIN` points the tool at an address other than the Assistant's own, `https://assistant.reso.org/api`.
 
+The bearer token can be one a data provider already gets for RESO's services with its client credentials: the request to the address in `TOKEN_URI`, with `CLIENT_ID` and `CLIENT_SECRET`, which Postman or any OAuth2 client can make. That token works for `ask` as `CERT_API_TOKEN`, with no sign-in by email.
+
 Without a credential the tool sends nothing and says what to add. As with every credential here, it never belongs in a chat. If your account does not have access to the Assistant yet, write to dev+assistant@reso.org.
 
 ### Signing In by Email

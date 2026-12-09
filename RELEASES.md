@@ -68,6 +68,8 @@
 - The sign-in transport is a copy of `reso-certification/src/sign-in/sign-in.ts`, which is not in the published
   `reso-certification` 0.13.1. A test fails when the copy and its source differ.
 - The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) describes it under Signing In by Email.
+- The guide also says that a token a data provider gets for RESO's services with its client credentials, from
+  Postman for example, works for `ask` as `CERT_API_TOKEN`.
 - Tests: 237 in the package (85 new), 4,126 across the repository.
 
 ---
