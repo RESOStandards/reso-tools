@@ -34,11 +34,51 @@
   testing rules. `warnings` is a new field beside `variations`, present only when there is one, and every other
   field of the report is as it was.
 
+## MCP Server 0.10.0 – 2026-12-08
+
+`reso-mcp-server 0.10.0`
+
+### Sign In to RESO by Email for the Ask Tool
+
+- **A person with no credentials file can sign in by email.** `authorize` takes a new `reso` flag and an `email`:
+  RESO emails a code, as it does for `reso-cert shell`. `ask` then uses the sign-in before any other credential,
+  passing its access token to the command through the environment. The credentials file works as before, with no
+  sign-in.
+- **The code is typed into a page on the person's own computer, never into the chat.** The MCP server serves a
+  one-time sign-in page at `http://127.0.0.1:<port>/sign-in/<id>`, and the code goes from that page to the server
+  and on to RESO. It is never a tool argument, never in a result and never passes through the MCP client. The MCP
+  specification says a server must not ask for a secret that grants access with form mode elicitation and must use
+  URL mode, and an emailed code is such a secret.
+- **A client that supports MCP elicitation in URL mode opens the page for the person.** It shows the address, asks
+  whether to open it and is told when the page has finished. Claude Code does this from version 2.1.287. Any other
+  client shows the link in the assistant's reply, to open in a browser on the same computer. The Claude desktop app
+  was reported, as of 2026-12-08, not to declare elicitation to a local server, so it shows the link.
+- **The page answers only to the person at that computer.** It listens on the loopback address only, on a port the
+  operating system picks, and only while a sign-in is pending. Its address carries a one-time id of 256 random
+  bits, and the id alone signs nobody in. It answers only requests addressed to `127.0.0.1` or `localhost` at its
+  own port, refuses a form posted from another origin, is never stored, and runs no script. Three wrong codes close
+  it, and it expires after 10 minutes.
+- **Asking again does not email again.** A second `authorize` call for the same address while the page is open
+  gives the same page. `authorize` with `reso` and no `email` says who is signed in, and never a token.
+- **The sign-in lives in memory only.** Its access token is renewed while the server runs, and it is revoked when the
+  server's input closes or the process is stopped. No token is written to disk or returned. A person the Cert API
+  refuses member services to is told so and keeps no sign-in, and the Assistant still decides on each question.
+- `RESO_CERT_API_ORIGIN` names a Cert API other than `https://cert-api.reso.org`, for testing. It must be `https`,
+  or `http` on the loopback address.
+- The sign-in transport is a copy of `reso-certification/src/sign-in/sign-in.ts`, which is not in the published
+  `reso-certification` 0.13.1. A test fails when the copy and its source differ.
+- The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) describes it under Signing In by Email.
+- The guide also says that a token a data provider gets for RESO's services with its client credentials, from
+  Postman for example, works for `ask` as `CERT_API_TOKEN`.
+- Tests: 237 in the package (85 new), 4,126 across the repository.
+
+---
+
 ## MCP Server 0.9.0 – 2026-12-08
 
 `reso-mcp-server 0.9.0`
 
-### Ask RESO's Assistant from an AI client
+### Ask RESO's Assistant from an AI Client
 
 - **A new `ask` tool** puts a follow-up question to [RESO's Assistant](https://tools.reso.org/guides/reso-assistant/)
   after data comes back from a server: how the industry uses a field or its values, what a Data Dictionary element
@@ -59,7 +99,7 @@
 - The [User Guide](https://tools.reso.org/guides/reso-mcp-server/) has a section on it, Asking RESO's Assistant.
 - Tests: 152 in the package (29 new), 4,041 across the repository.
 
-### A correction to the 0.8.0 entry
+### A Correction to the 0.8.0 Entry
 
 The entry below says 0.8.0 is published to npm. It was not: on 2026-12-08 the npm registry answered 404 for
 `@reso-standards/reso-mcp-server`. 0.9.0 is the first version of the package on npm, and the `npx` command in that

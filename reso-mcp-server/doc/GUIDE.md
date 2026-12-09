@@ -567,7 +567,26 @@ These three names have no `RESO_` prefix. They are the credential for RESO's own
 
 Two other variables work in place of those three: `CERT_API_TOKEN`, a bearer token for RESO's services, or `CERTIFICATION_API_KEY` beside `TOKEN_URI`, for a setup made for the older tools. `RESO_ASSISTANT_ORIGIN` points the tool at an address other than the Assistant's own, `https://assistant.reso.org/api`.
 
+The bearer token can be one a data provider already gets for RESO's services with its client credentials: the request to the address in `TOKEN_URI`, with `CLIENT_ID` and `CLIENT_SECRET`, which Postman or any OAuth2 client can make. That token works for `ask` as `CERT_API_TOKEN`, with no sign-in by email.
+
 Without a credential the tool sends nothing and says what to add. As with every credential here, it never belongs in a chat. If your account does not have access to the Assistant yet, write to dev+assistant@reso.org.
+
+### Signing In by Email
+
+A person with no credentials file can sign in instead, the way `reso-cert shell` does. Ask the assistant to sign you in to RESO and give it your email address: it calls `authorize` with `reso` set to true and the address, and RESO emails you a code.
+
+The code is typed into a sign-in page that the MCP server serves on your own computer, never into the chat. The page's address starts with `http://127.0.0.1`, which is your computer and not the internet. How you reach it depends on the client:
+
+- **A client that supports MCP elicitation in URL mode** shows you the address, asks whether to open it and opens it in your browser. [Claude Code](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests) does this for the MCP servers in your own configuration from version 2.1.287.
+- **Any other client** shows the page's link in the assistant's reply. Open it in a browser on the computer the MCP server runs on. As of 2026-12-08 [public](https://github.com/anthropics/claude-code/issues/96043) [reports](https://github.com/anthropics/claude-code/issues/114333) say the Claude desktop app does not declare elicitation to a local MCP server such as this one, so there you get the link.
+
+Type the code from the email into the page. The assistant is never given the code and has no way to pass one, and the link by itself signs nobody in: the page still needs the code. The page allows three tries and works for 10 minutes. After either, or once it has been used, it is gone, and you ask the assistant to sign you in again for a new code. If you ask again for the same address while the page is still open, you get the same page and no second email. To find out whether you are signed in, ask the assistant: it calls `authorize` with `reso` and no address, and is told who is signed in and never a token.
+
+The sign-in is kept in the MCP server's memory only, it is ended when the server stops, and RESO's Assistant still decides on each question whether your account may ask.
+
+The page is reachable only from the computer the MCP server runs on. When the server runs in Docker, that is the container and not your computer, so use the credentials file there. The credentials file also suits anyone who would rather not sign in each time the server starts: with `TOKEN_URI`, `CLIENT_ID` and `CLIENT_SECRET` in the file, or `CERT_API_TOKEN`, `ask` works with no sign-in at all.
+
+`RESO_CERT_API_ORIGIN` points the sign-in at a Cert API other than RESO's own, `https://cert-api.reso.org`, for testing. It must be an `https` origin with no path. Plain `http` is accepted only for the computer's own loopback address, where a test stand-in listens.
 
 ### An Example
 

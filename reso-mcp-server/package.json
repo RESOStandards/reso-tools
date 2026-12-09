@@ -1,6 +1,6 @@
 {
   "name": "@reso-standards/reso-mcp-server",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "RESO MCP server — exposes OData query, validation, certification, and metadata tools for AI agents",
   "license": "SEE LICENSE IN LICENSE",
   "homepage": "https://tools.reso.org/guides/reso-mcp-server/",

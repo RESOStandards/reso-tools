@@ -58,3 +58,13 @@ export const CREDENTIAL_ARG_NAMES: ReadonlyArray<string> = ['authToken', 'client
 
 /** The three tool arguments that form one client-credentials set. */
 export const CLIENT_CREDENTIAL_ARG_NAMES: ReadonlyArray<string> = ['clientId', 'clientSecret', 'tokenUrl'];
+
+/** The tool that checks the data server's credential and, with the flag below, signs a person in to RESO. */
+export const AUTHORIZE_TOOL_NAME = 'authorize';
+
+/**
+ * The `authorize` flag that signs the person in to RESO itself, for the `ask` tool, and the address to sign in with.
+ * Neither is a credential: the address is not a secret, and the emailed code has no argument at all.
+ */
+export const ARG_RESO = 'reso';
+export const ARG_EMAIL = 'email';

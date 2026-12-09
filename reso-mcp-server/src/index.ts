@@ -18,6 +18,10 @@ import { z } from 'zod';
 import { envFileFailureMessage, loadEnvFileFrom } from './env-file.js';
 import { type HandlerContext, handlers } from './handlers.js';
 import { SERVER_INSTRUCTIONS } from './instructions.js';
+import { resoSessions } from './reso-session.js';
+import { endSessionOnShutdown } from './shutdown.js';
+import { signInLinkFor } from './sign-in-link.js';
+import { signInPages } from './sign-in-page.js';
 import { type ToolScope, toolsForScope } from './tools.js';
 
 /** Parse CLI args for --scope flag. */
@@ -85,7 +89,7 @@ const PROGRESS_NOTIFICATION = 'notifications/progress' as const;
 const server = new McpServer(
   {
     name: 'reso-mcp-server',
-    version: '0.9.0'
+    version: '0.10.0'
   },
   { instructions: SERVER_INSTRUCTIONS }
 );
@@ -103,13 +107,18 @@ for (const tool of tools) {
     },
     async (args, extra) => {
       const progressToken = extra._meta?.progressToken;
-      const context: HandlerContext =
-        progressToken === undefined
+      // Present only when this client said it can open a page for a person. The sign-in code is typed into that page.
+      const link = signInLinkFor(server.server, extra.signal);
+      const context: HandlerContext = {
+        ...(progressToken === undefined
           ? {}
           : {
-              progress: (progress, message) =>
+              progress: (progress: number, message: string) =>
                 extra.sendNotification({ method: PROGRESS_NOTIFICATION, params: { progressToken, progress, message } })
-            };
+            }),
+        ...(link === undefined ? {} : { link }),
+        signal: extra.signal
+      };
       const handler = handlers[tool.name];
       if (!handler) {
         return {
@@ -129,6 +138,13 @@ for (const tool of tools) {
     }
   );
 }
+
+// A RESO sign-in lives in memory only, and is revoked when the client closes the input or the process is stopped. A
+// sign-in page still open is closed first, and its listener with it, so nothing is signed in after the sign-out.
+endSessionOnShutdown(async () => {
+  await signInPages.close();
+  return resoSessions.end();
+});
 
 // Start the server
 const transport = new StdioServerTransport();
