@@ -17,8 +17,8 @@ existing Web API authorization (OAuth 2.0), which has been proven in production.
 
 The [User Guide](GUIDE.md) covers using the server. This covers how it is built.
 
-## Ten Tools
-The RESO MCP server offers 10 tools.
+## Eleven Tools
+The RESO MCP server offers 11 tools.
 
 | Tool | What it does | How |
 |---|---|---|
@@ -32,8 +32,9 @@ The RESO MCP server offers 10 tools.
 | `validate` | A stub for now: it answers `checked: false` and validates nothing | RESO Validation Expressions (Coming Soon) |
 | `run-compliance` | Runs certification tests | `runComplianceTests` |
 | `metadata-report` | Builds a metadata report | `generateMetadataReport` |
+| `ask` | Puts a question to RESO's Assistant | the `reso-cert ask` command, as a child process |
 
-The last two are published only under `--scope cert`. The `scope` flag filters the advertised list at
+`run-compliance` and `metadata-report` are published only under `--scope cert`. The `scope` flag filters the advertised list at
 startup, which is a pattern to follow if you want to extend the MCP server with your own tools. 
 
 ## Reading Data
@@ -145,7 +146,7 @@ in its own environment never appears in a message at all. That is why `auth-env.
 declares the five environment names in one place, and both the reader and the tool-schema
 descriptions import them, so a schema cannot come to describe a variable the reader does not read.
 
-Eight of the ten tools do accept optional credential arguments, for a multi-tenant host with no
+Eight of the eleven tools do accept optional credential arguments, for a multi-tenant host with no
 single environment to read. None of them require one, and no flow in this documentation fills one.
 
 ### Four rules
@@ -212,7 +213,7 @@ Each has one job.
 | `src/auth-env.ts` | 59 | the credential names, declared once | none |
 | `src/instructions.ts` | 25 | what to tell the AI, declared once | none |
 
-The borrowed surface is eleven symbols for ten tools, all but one of them static:
+The borrowed surface is eleven symbols for ten of the eleven tools, all but one of them static:
 
 ```ts
 import {
@@ -228,6 +229,11 @@ import { generateMetadataReport } from '@reso-standards/reso-metadata-utils';
 
 Plus `parseFilter`, loaded dynamically inside `handleParseFilter`. Roughly one SDK function per tool,
 and nothing is reimplemented.
+
+The eleventh tool, `ask`, borrows no symbol. `src/ask.ts` runs the `reso-cert ask` command of
+`@reso-standards/reso-certification` as a child process and passes the RESO credential through the
+environment, so the request to RESO's Assistant and the sign-in stay in the one place that already
+has them. It checks only that a credential is present, and says how to add one when it is not.
 
 In `handlers.ts` the first handler starts at line 361, so the ten handlers share the last 280 lines
 and everything above them is imports, result helpers and credential resolution. Credential

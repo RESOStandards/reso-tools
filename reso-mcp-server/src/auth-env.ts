@@ -9,7 +9,8 @@
  * The RESO_ prefix is load-bearing. The unprefixed TOKEN_URI, CLIENT_ID and CLIENT_SECRET that
  * reso-certification reads (reso-certification/src/cli/auth.ts:60-63) are credentials for RESO's own
  * services, not for a data provider's API. The five names below are the provider credential only,
- * and no unprefixed variable is ever read.
+ * and no unprefixed variable is ever read for a data provider. The `ask` tool is the one reader of
+ * the unprefixed names, for RESO's Assistant, and declares them in `ask.ts`.
  *
  * Both the reader in handlers.ts and the tool-schema descriptions in tools.ts import these names, so
  * a schema description cannot come to name a variable the reader does not read.

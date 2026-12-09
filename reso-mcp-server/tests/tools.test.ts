@@ -4,8 +4,8 @@ import { CREDENTIAL_ARG_NAMES, ENV_AUTH_TOKEN, ENV_CLIENT_ID, ENV_CLIENT_SECRET,
 import { allTools, toolsForScope } from '../src/tools.js';
 
 describe('tool definitions', () => {
-  it('has 10 tools total', () => {
-    expect(allTools).toHaveLength(10);
+  it('has 11 tools total', () => {
+    expect(allTools).toHaveLength(11);
   });
 
   it('write tools (create/update/delete) have correct destructive hints', () => {

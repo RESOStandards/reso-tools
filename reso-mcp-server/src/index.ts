@@ -16,7 +16,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { envFileFailureMessage, loadEnvFileFrom } from './env-file.js';
-import { handlers } from './handlers.js';
+import { type HandlerContext, handlers } from './handlers.js';
 import { SERVER_INSTRUCTIONS } from './instructions.js';
 import { type ToolScope, toolsForScope } from './tools.js';
 
@@ -79,10 +79,13 @@ if (envFile.kind === 'failed') {
 const scope = parseScope();
 const tools = toolsForScope(scope);
 
+/** The MCP progress notification, sent only to a client that asked for progress on the call. */
+const PROGRESS_NOTIFICATION = 'notifications/progress' as const;
+
 const server = new McpServer(
   {
     name: 'reso-mcp-server',
-    version: '0.8.0'
+    version: '0.9.0'
   },
   { instructions: SERVER_INSTRUCTIONS }
 );
@@ -98,7 +101,15 @@ for (const tool of tools) {
       inputSchema: zodShape,
       ...(tool.annotations ? { annotations: tool.annotations } : {})
     },
-    async args => {
+    async (args, extra) => {
+      const progressToken = extra._meta?.progressToken;
+      const context: HandlerContext =
+        progressToken === undefined
+          ? {}
+          : {
+              progress: (progress, message) =>
+                extra.sendNotification({ method: PROGRESS_NOTIFICATION, params: { progressToken, progress, message } })
+            };
       const handler = handlers[tool.name];
       if (!handler) {
         return {
@@ -108,7 +119,7 @@ for (const tool of tools) {
       }
 
       try {
-        return await handler(args as Record<string, unknown>);
+        return await handler(args as Record<string, unknown>, context);
       } catch (err) {
         return {
           content: [{ type: 'text' as const, text: `Error: ${err instanceof Error ? err.message : String(err)}` }],
