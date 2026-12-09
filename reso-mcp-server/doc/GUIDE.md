@@ -553,6 +553,45 @@ That is the loop a syncing system runs: change something, see it in the feed, co
 
 Asking what changed since a timestamp tells users what a record looks like now. The change feed tells them something happened. Keeping another system in step needs the second.
 
+## Asking RESO's Assistant
+
+Once data is back from a server, the next question is often about the standard and not the data: what a field means, how the industry uses a value or what a RESO workgroup decided. The `ask` tool puts that question to [RESO's Assistant](https://tools.reso.org/guides/reso-assistant/) and brings back the answer with its sources.
+
+### Adding the RESO Credential
+
+The Assistant is in beta for RESO members. The MCP server reaches it with the same credential the `reso-cert ask` command uses, read from the file given to `--credentials`.
+
+Download the credentials file, `credentials.env`, from certification.reso.org and copy its three lines, `TOKEN_URI`, `CLIENT_ID` and `CLIENT_SECRET`, into the file the server reads, for example `~/.config/reso/mcp.env`. Copy them as they are, then restart the MCP server.
+
+These three names have no `RESO_` prefix. They are the credential for RESO's own services. The `RESO_` names above are the credential for the Web API server, and neither is ever sent to the other.
+
+Two other variables work in place of those three: `CERT_API_TOKEN`, a bearer token for RESO's services, or `CERTIFICATION_API_KEY` beside `TOKEN_URI`, for a setup made for the older tools. `RESO_ASSISTANT_ORIGIN` points the tool at an address other than the Assistant's own, `https://assistant.reso.org/api`.
+
+Without a credential the tool sends nothing and says what to add. As with every credential here, it never belongs in a chat. If your account does not have access to the Assistant yet, write to dev+assistant@reso.org.
+
+### An Example
+
+After a search that returned listings with many different interior features:
+
+> **User**: Which InteriorFeatures values are most used, and how many organizations use each?
+
+The assistant sends the question, and only the question, to RESO's Assistant:
+
+```jsonc
+{
+  "tool": "mcp__reso__ask",
+  "arguments": {
+    "question": "Which InteriorFeatures values are most used, and how many organizations use each?"
+  }
+}
+```
+
+What comes back is the answer, the sources it drew on and any statements a reviewer could not confirm. An answer can take up to a minute, sometimes a little longer.
+
+### What Is Sent
+
+The question, and anything included in it, goes to RESO's Assistant. Include only what the question needs, such as a field name or a few values, and not whole records. Your data license terms apply to any data in a question, as described in [Authorization and Data Usage](#authorization-and-data-usage).
+
 ## Additional Topics
 
 ### Architecture
@@ -561,7 +600,7 @@ Asking what changed since a timestamp tells users what a record looks like now. 
 
 ### MCP Tools
 
-There are ten MCP tools. For reading: query, metadata and parse-filter. For writing: create, update and delete. Then authorize, two certification tools available when the server runs in certification mode, and a validate tool that is not wired up yet.
+There are eleven MCP tools. For reading: query, metadata and parse-filter. For writing: create, update and delete. Then authorize, ask for questions to RESO's Assistant, two certification tools available when the server runs in certification mode, and a validate tool that is not wired up yet.
 
 An AI assistant never makes its own web request and never holds a credential. Everything goes through the MCP server, which reads the credential from `.env` and attaches it. That is what the setup section protects: a secret the server holds rather than a secret in a conversation.
 

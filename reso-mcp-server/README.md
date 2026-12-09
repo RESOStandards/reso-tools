@@ -155,7 +155,7 @@ from its own environment instead, so nothing sensitive travels inside a tool cal
 an argument passed to a tool becomes part of the agent's conversation history and of every transcript
 of it, while a credential the server holds never appears in a message.
 
-Eight of the ten tools do still *accept* four optional credential properties, for a multi-tenant host
+Eight of the eleven tools do still *accept* four optional credential properties, for a multi-tenant host
 that has no single environment to read. Each one is documented in the schema as optional, with the
 reason to omit it, and the schema tells a model not to ask anyone to paste a secret into the
 conversation. No flow here uses them.
@@ -236,6 +236,37 @@ Convert a server's `$metadata` into a RESO metadata report: its resources, field
 metadata-report({ url, version? })
 → { description, version, generatedOn, resources, fields, lookups, actions, functions }
 ```
+
+### ask
+
+Put a follow-up question to RESO's Assistant: how the industry uses a field or its values, what a Data Dictionary
+element means and the rules for it, or what RESO workgroups have discussed and decided. An answer can take up to a
+minute, sometimes a little longer, and the call is stopped after three minutes.
+
+```
+ask({ question })
+→ { answer, sources: [{ title, ref? }], unconfirmed: [{ heading, status, statements, reason? }] }
+```
+
+The same result comes back as text, for a client that shows only text. `unconfirmed` lists the sections a reviewer
+could not confirm or did not review.
+
+The question is asked by the `reso-cert ask` command of `@reso-standards/reso-certification`, with the credential
+that command reads, taken from the server's environment or its `--credentials` file and never from an argument:
+
+| Credential | Variables |
+|---|---|
+| Bearer token for RESO's services | `CERT_API_TOKEN` |
+| The credentials file downloaded from the certification site | `TOKEN_URI`, `CLIENT_ID`, `CLIENT_SECRET` |
+| The key from a setup made for the older tools | `CERTIFICATION_API_KEY`, with `TOKEN_URI` |
+
+They are tried in that order. These names have no `RESO_` prefix: they are the credential for RESO's own services,
+and the `RESO_` names are the credential for a data provider's server. `RESO_ASSISTANT_ORIGIN` replaces the
+Assistant's address, `https://assistant.reso.org/api`.
+
+With no credential the tool stays listed, sends nothing and returns how to add one. The question, and anything
+included in it, is sent to RESO's Assistant, so include only what the question needs. The person's data license
+terms apply to any data in it.
 
 ## Scope
 
