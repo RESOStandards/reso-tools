@@ -22,7 +22,7 @@ The RESO MCP server offers 11 tools.
 
 | Tool | What it does | How |
 |---|---|---|
-| `authorize` | Confirms the configured credential works | `resolveToken` |
+| `authorize` | Confirms the configured credential works, or with `reso` signs a person in to RESO for `ask` | `resolveToken`; the Cert API's session routes |
 | `query` | Reads records from a resource | `queryEntities` |
 | `create` | Adds a record | `createEntity` |
 | `update` | Changes a record | `updateEntity` |
@@ -234,6 +234,15 @@ The eleventh tool, `ask`, borrows no symbol. `src/ask.ts` runs the `reso-cert as
 `@reso-standards/reso-certification` as a child process and passes the RESO credential through the
 environment, so the request to RESO's Assistant and the sign-in stay in the one place that already
 has them. It checks only that a credential is present, and says how to add one when it is not.
+
+`authorize` with `reso` set to true signs a person in to RESO for `ask`, with the emailed code
+`reso-cert shell` uses. `src/reso-sign-in.ts` asks the Cert API to email the code, `src/code-prompt.ts`
+has the MCP client prompt the person for it through MCP elicitation, and `src/reso-session.ts` holds
+the tokens in memory, renews the access token and revokes the sign-in when the server stops
+(`src/shutdown.ts`). The code is the answer to a request the server sends the client. It is not a
+tool argument and not a tool result, and a client that did not declare form elicitation is sent no
+request at all. `src/reso-sign-in-transport.ts` is a copy of the command line's transport, because
+the published `@reso-standards/reso-certification` 0.13.1 does not carry it.
 
 In `handlers.ts` the first handler starts at line 361, so the ten handlers share the last 280 lines
 and everything above them is imports, result helpers and credential resolution. Credential

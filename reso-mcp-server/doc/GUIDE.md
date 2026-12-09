@@ -569,6 +569,10 @@ Two other variables work in place of those three: `CERT_API_TOKEN`, a bearer tok
 
 Without a credential the tool sends nothing and says what to add. As with every credential here, it never belongs in a chat. If your account does not have access to the Assistant yet, write to dev+assistant@reso.org.
 
+### Signing In by Email
+
+A person with no credentials file can sign in instead, the way `reso-cert shell` does. Ask the assistant to sign you in to RESO and give it your email address: it calls `authorize` with `reso` set to true and the address, RESO emails you a code, and the MCP client itself prompts you for it. Type the code into that prompt and never into the chat. The assistant is never given the code and has no way to pass one. The sign-in is kept in the MCP server's memory only, it is ended when the server stops, and RESO's Assistant still decides on each question whether your account may ask. The prompt is an MCP elicitation request, so it needs a client that supports elicitation in form mode. [Claude Code](https://code.claude.com/docs/en/mcp#respond-to-mcp-elicitation-requests) shows it as a dialog in the terminal. Anthropic has [announced](https://claude.com/resources/articles/skills-over-mcp-tasks-and-more) elicitation for Claude and Claude Code, but as of 2026-12-08 [public](https://github.com/anthropics/claude-code/issues/96043) [reports](https://github.com/anthropics/claude-code/issues/114333) say the Claude desktop app does not yet declare it to a local MCP server such as this one. Where a client cannot prompt, the tool asks RESO for no code, says so and points to the credentials file above.
+
 ### An Example
 
 After a search that returned listings with many different interior features:

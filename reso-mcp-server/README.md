@@ -141,6 +141,22 @@ authorize()
 It is a diagnostic rather than a prerequisite. Every other tool obtains its own token from the same
 credentials on each call, so there is no need to call this first.
 
+With `reso` set to true and an email address it does a second job: it signs the person in to RESO, so the
+[`ask`](#ask) tool works for someone who has no credentials file.
+
+```
+authorize({ reso: true, email })
+→ who is signed in, or why not
+```
+
+RESO emails a code to the address, as it does for `reso-cert shell`, and the MCP client prompts the person for it
+through MCP elicitation. The code goes from that prompt to the server. It is not a tool argument, it is not in the
+result, and the AI is never asked to collect it. A client that did not declare form elicitation gets no prompt: the
+tool then asks RESO for nothing and points to the credentials file. The sign-in is held in the server's memory, its
+access token is renewed while the server runs, and it is revoked when the server's input closes or the process is
+stopped. No token is written to disk or returned. A person the Cert API refuses member services to is told so, and
+no sign-in is kept.
+
 ### query
 
 Query a RESO OData server. Supports `$filter`, `$select`, `$orderby`, `$top`, `$skip`, `$count` and `$expand`.
@@ -251,8 +267,10 @@ ask({ question })
 The same result comes back as text, for a client that shows only text. `unconfirmed` lists the sections a reviewer
 could not confirm or did not review.
 
-The question is asked by the `reso-cert ask` command of `@reso-standards/reso-certification`, with the credential
-that command reads, taken from the server's environment or its `--credentials` file and never from an argument:
+The question is asked by the `reso-cert ask` command of `@reso-standards/reso-certification`. When a person has
+signed in with `authorize({ reso: true, email })`, the command is given that sign-in's current access token as
+`CERT_API_TOKEN`, in its environment, and no other credential. Otherwise it uses the credential that command reads,
+taken from the server's environment or its `--credentials` file and never from an argument:
 
 | Credential | Variables |
 |---|---|
