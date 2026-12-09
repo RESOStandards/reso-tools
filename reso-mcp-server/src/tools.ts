@@ -6,6 +6,7 @@
  */
 
 import { CURRENT_CORE_VERSION, CURRENT_DD_VERSION } from '@reso-standards/reso-certification';
+import { ASK_MAX_QUESTION_LENGTH, ASK_TOOL_NAME } from './ask.js';
 import {
   CLIENT_CREDENTIAL_ARG_NAMES,
   ENV_AUTH_TOKEN,
@@ -317,6 +318,32 @@ export const metadataReportTool: ToolDef = {
   }
 };
 
+// ── Assistant Tools ──
+
+export const askTool: ToolDef = {
+  name: ASK_TOOL_NAME,
+  description: [
+    "Put a follow-up question to RESO's Assistant and get back an answer with its sources.",
+    'Use it after getting data back from a server, when the person wants to know more than the data says: how the industry uses a field or its values, what a Data Dictionary element means and the rules for it, or what RESO workgroups have discussed and decided.',
+    'The answer comes with its sources and with any statements a reviewer could not confirm. Pass those on rather than leaving them out.',
+    'An answer can take up to a minute, sometimes a little longer.',
+    "The question, and anything included in it, is sent to RESO's Assistant. Include only what the question needs, such as a field name or a few values, and not whole records. The person's data license terms apply to any data in the question.",
+    'It takes no credential. The MCP server reads a RESO credential from its own environment, and says how to add one when it has none. Never ask the person for a credential in the chat.'
+  ].join(' '),
+  scope: 'all',
+  annotations: { title: "Ask RESO's Assistant", readOnlyHint: true, openWorldHint: true },
+  inputSchema: {
+    type: 'object',
+    properties: {
+      question: {
+        type: 'string',
+        description: `The question, in plain language, with only the field names, values or short excerpts it is about. At most ${ASK_MAX_QUESTION_LENGTH} characters.`
+      }
+    },
+    required: ['question']
+  }
+};
+
 // ── All Tools ──
 
 export const allTools: ReadonlyArray<ToolDef> = [
@@ -329,7 +356,8 @@ export const allTools: ReadonlyArray<ToolDef> = [
   validateTool,
   parseFilterTool,
   runComplianceTool,
-  metadataReportTool
+  metadataReportTool,
+  askTool
 ];
 
 /** Get tools filtered by scope. */

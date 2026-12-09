@@ -17,6 +17,7 @@ import type { AddEditConfig, AuthConfig, ComplianceConfig } from '@reso-standard
 import { createClient, createEntity, deleteEntity, queryEntities, resolveToken, updateEntity } from '@reso-standards/reso-client';
 import type { ODataClient } from '@reso-standards/reso-client';
 import { generateMetadataReport } from '@reso-standards/reso-metadata-utils';
+import { ASK_TOOL_NAME, type AskContext, handleAsk } from './ask.js';
 import {
   CLIENT_CREDENTIAL_ARG_NAMES,
   CREDENTIAL_ARG_NAMES,
@@ -683,7 +684,10 @@ export const handleMetadataReport = async (args: Record<string, unknown>): Promi
 
 // ── Handler Map ──
 
-export const handlers: Readonly<Record<string, (args: Record<string, unknown>) => Promise<HandlerResult>>> = {
+/** What a handler may use besides its arguments. Only `ask` reports progress. */
+export type HandlerContext = AskContext;
+
+export const handlers: Readonly<Record<string, (args: Record<string, unknown>, context?: HandlerContext) => Promise<HandlerResult>>> = {
   authorize: handleAuthorize,
   query: handleQuery,
   metadata: handleMetadata,
@@ -693,5 +697,6 @@ export const handlers: Readonly<Record<string, (args: Record<string, unknown>) =
   validate: handleValidate,
   'parse-filter': handleParseFilter,
   'run-compliance': handleRunCompliance,
-  'metadata-report': handleMetadataReport
+  'metadata-report': handleMetadataReport,
+  [ASK_TOOL_NAME]: handleAsk
 };
