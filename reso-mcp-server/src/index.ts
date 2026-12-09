@@ -15,9 +15,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { codePromptFor } from './code-prompt.js';
 import { envFileFailureMessage, loadEnvFileFrom } from './env-file.js';
 import { type HandlerContext, handlers } from './handlers.js';
 import { SERVER_INSTRUCTIONS } from './instructions.js';
+import { resoSessions } from './reso-session.js';
+import { endSessionOnShutdown } from './shutdown.js';
 import { type ToolScope, toolsForScope } from './tools.js';
 
 /** Parse CLI args for --scope flag. */
@@ -103,13 +106,17 @@ for (const tool of tools) {
     },
     async (args, extra) => {
       const progressToken = extra._meta?.progressToken;
-      const context: HandlerContext =
-        progressToken === undefined
+      // Present only when this client said it can prompt a person, so a sign-in code is never asked for in the chat.
+      const promptForCode = codePromptFor(server.server, extra.signal);
+      const context: HandlerContext = {
+        ...(progressToken === undefined
           ? {}
           : {
-              progress: (progress, message) =>
+              progress: (progress: number, message: string) =>
                 extra.sendNotification({ method: PROGRESS_NOTIFICATION, params: { progressToken, progress, message } })
-            };
+            }),
+        ...(promptForCode === undefined ? {} : { promptForCode })
+      };
       const handler = handlers[tool.name];
       if (!handler) {
         return {
@@ -129,6 +136,9 @@ for (const tool of tools) {
     }
   );
 }
+
+// A RESO sign-in lives in memory only, and is revoked when the client closes the input or the process is stopped.
+endSessionOnShutdown(() => resoSessions.end());
 
 // Start the server
 const transport = new StdioServerTransport();

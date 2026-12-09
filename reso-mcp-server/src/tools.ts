@@ -8,6 +8,9 @@
 import { CURRENT_CORE_VERSION, CURRENT_DD_VERSION } from '@reso-standards/reso-certification';
 import { ASK_MAX_QUESTION_LENGTH, ASK_TOOL_NAME } from './ask.js';
 import {
+  ARG_EMAIL,
+  ARG_RESO,
+  AUTHORIZE_TOOL_NAME,
   CLIENT_CREDENTIAL_ARG_NAMES,
   ENV_AUTH_TOKEN,
   ENV_BASE_URL,
@@ -79,15 +82,29 @@ const authProperties = {
   }
 };
 
+/**
+ * The second job of `authorize`, said for an AI client. It names the two things to pass and says twice, in different
+ * words, that the code is not one of them: the schema has no argument for a code, and this is why.
+ */
+const RESO_SIGN_IN_NOTE = `With ${ARG_RESO} set to true and the person's ${ARG_EMAIL} address, it does a different job: it signs the person in to RESO so the ${ASK_TOOL_NAME} tool can ask as them. RESO emails the person a code, and the MCP client itself prompts them for it. Pass only ${ARG_RESO} and ${ARG_EMAIL}. Never ask for the code in the chat and never pass one, because no argument takes it. If the client cannot prompt, the tool sends nothing and says what to do instead. The sign-in is held in the MCP server's memory, is never returned, and ends when the server stops.`;
+
 export const authorizeTool: ToolDef = {
-  name: 'authorize',
-  description: `Check that the server can authorize. With client credentials it requests a token from the token endpoint and discards it. The token is never returned, and no authorize step is needed before the other tools, because each of them obtains its own token from the same credentials on every call. Called with no arguments it checks ${ENV_CHANNEL} from the MCP server process environment, which is how a user confirms the setup works without putting a credential in the conversation.`,
+  name: AUTHORIZE_TOOL_NAME,
+  description: `Check that the server can authorize. With client credentials it requests a token from the token endpoint and discards it. The token is never returned, and no authorize step is needed before the other tools, because each of them obtains its own token from the same credentials on every call. Called with no arguments it checks ${ENV_CHANNEL} from the MCP server process environment, which is how a user confirms the setup works without putting a credential in the conversation. ${RESO_SIGN_IN_NOTE}`,
   scope: 'all',
   inputSchema: {
     type: 'object',
     properties: {
       ...authProperties,
-      scope: { type: 'string', description: `OAuth2 scope, overriding ${ENV_SCOPE} for this one call. Optional.` }
+      scope: { type: 'string', description: `OAuth2 scope, overriding ${ENV_SCOPE} for this one call. Optional.` },
+      [ARG_RESO]: {
+        type: 'boolean',
+        description: `Set to true to sign the person in to RESO for the ${ASK_TOOL_NAME} tool, instead of checking the Web API server's credential. Needs ${ARG_EMAIL}. Optional.`
+      },
+      [ARG_EMAIL]: {
+        type: 'string',
+        description: `With ${ARG_RESO}: the address the person signs in to certification.reso.org with. An email address is not a secret. The code RESO emails is, and it is never passed here or anywhere in a tool call.`
+      }
     },
     required: []
   }
@@ -328,7 +345,7 @@ export const askTool: ToolDef = {
     'The answer comes with its sources and with any statements a reviewer could not confirm. Pass those on rather than leaving them out.',
     'An answer can take up to a minute, sometimes a little longer.',
     "The question, and anything included in it, is sent to RESO's Assistant. Include only what the question needs, such as a field name or a few values, and not whole records. The person's data license terms apply to any data in the question.",
-    'It takes no credential. The MCP server reads a RESO credential from its own environment, and says how to add one when it has none. Never ask the person for a credential in the chat.'
+    `It takes no credential. The MCP server asks with the RESO sign-in made through ${AUTHORIZE_TOOL_NAME}, when there is one, else with a RESO credential from its own environment, and says how to set either up when it has neither. Never ask the person for a credential or a sign-in code in the chat.`
   ].join(' '),
   scope: 'all',
   annotations: { title: "Ask RESO's Assistant", readOnlyHint: true, openWorldHint: true },

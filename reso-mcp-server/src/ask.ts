@@ -8,6 +8,8 @@
  *
  * The credential is the one `reso-cert ask` reads, from the environment only: a bearer token, else the three lines of
  * the credentials file downloaded from the certification site, else the older API key. It is never a tool argument.
+ * When a person has signed in to RESO through `authorize` (`reso-sign-in.ts`), that sign-in comes first: its current
+ * access token is handed to the command as the bearer token, in the command's environment and nowhere else.
  * These names are unprefixed on purpose. They are the credential for RESO's own services, and the `RESO_`-prefixed
  * names in `auth-env.ts` are the credential for a data provider's server. Neither is ever sent to the other.
  */
@@ -16,6 +18,9 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { ARG_EMAIL, ARG_RESO, AUTHORIZE_TOOL_NAME } from './auth-env.js';
+import { type ResoSessionStore, resoSessions } from './reso-session.js';
+import { isSignInFailure } from './reso-sign-in-transport.js';
 
 export const ASK_TOOL_NAME = 'ask';
 
@@ -62,10 +67,17 @@ const EXIT_REFUSED = 1;
 const NEVER_IN_CHAT =
   'Do not ask the person for a credential in the chat, and do not put one in a tool call: credentials belong in the file the MCP server reads.';
 
-const HOW_TO_ADD = `To set it up, the person adds the three lines of the credentials file downloaded from certification.reso.org (${ASK_CLIENT_CREDENTIAL_NAMES.join(', ')}) to the file the MCP server is started with (--credentials <path>), then restarts the MCP server.`;
+/** How a credential is added to the file the server reads. */
+export const ASK_HOW_TO_ADD_CREDENTIAL = `To set it up, the person adds the three lines of the credentials file downloaded from certification.reso.org (${ASK_CLIENT_CREDENTIAL_NAMES.join(', ')}) to the file the MCP server is started with (--credentials <path>), then restarts the MCP server.`;
 
-/** Returned when the server has no RESO credential. Nothing is sent. */
-export const ASK_NO_CREDENTIAL_MESSAGE = `The ${ASK_TOOL_NAME} tool needs a RESO credential, and this MCP server has none, so nothing was sent. ${HOW_TO_ADD} ${NEVER_IN_CHAT}`;
+/** The other way to ask: a sign-in by emailed code, for a person with no API credential. */
+export const ASK_SIGN_IN_HINT = `A person with no credentials file can sign in to RESO by email instead: call ${AUTHORIZE_TOOL_NAME} with ${ARG_RESO} set to true and their ${ARG_EMAIL} address. RESO emails a code, and the MCP client prompts the person for it. Never ask for that code in the chat.`;
+
+/** Returned when the server has no RESO credential and nobody is signed in. Nothing is sent. */
+export const ASK_NO_CREDENTIAL_MESSAGE = `The ${ASK_TOOL_NAME} tool needs a RESO credential or a RESO sign-in, and this MCP server has neither, so nothing was sent. ${ASK_HOW_TO_ADD_CREDENTIAL} ${ASK_SIGN_IN_HINT} ${NEVER_IN_CHAT}`;
+
+/** Returned when the sign-in the server held no longer works. It is dropped, and nothing is sent. */
+export const ASK_SIGN_IN_ENDED_MESSAGE = `The RESO sign-in this MCP server held has ended, so nothing was sent. To sign in again, call ${AUTHORIZE_TOOL_NAME} with ${ARG_RESO} set to true and the person's ${ARG_EMAIL} address. Never ask for the emailed code in the chat.`;
 
 /** What the server knows about the credential before anything is run. */
 export type AskCredentialState =
@@ -115,6 +127,19 @@ export const askCommandEnv = (env: AskEnv): Record<string, string | undefined> =
   ...env,
   ...Object.fromEntries(ASK_CREDENTIAL_NAMES.map(name => [name, env[name] ?? ''])),
   [ENV_ASSISTANT_ORIGIN]: present(env[ENV_ASSISTANT_ORIGIN]) ?? DEFAULT_ASSISTANT_ORIGIN
+});
+
+/**
+ * The server's environment with a signed-in person's access token as the one credential in it.
+ *
+ * Every other credential variable is emptied, so the command asks as the person who signed in and cannot fall back to
+ * a credentials file that may belong to someone else. The handler masks with this same environment, so the token is
+ * removed from anything the command printed before a result is returned.
+ */
+export const askSessionEnv = (env: AskEnv, accessToken: string): AskEnv => ({
+  ...env,
+  ...Object.fromEntries(ASK_CREDENTIAL_NAMES.map(name => [name, ''])),
+  [ENV_CERT_API_TOKEN]: accessToken
 });
 
 /** What running the command came to. */
@@ -302,6 +327,8 @@ export interface AskDependencies {
   readonly timeoutMs: number;
   readonly progressIntervalMs: number;
   readonly now: () => number;
+  /** Where a sign-in made through `authorize` is kept. */
+  readonly sessions: ResoSessionStore;
 }
 
 const seconds = (milliseconds: number): number => Math.round(milliseconds / 1000);
@@ -309,7 +336,7 @@ const seconds = (milliseconds: number): number => Math.round(milliseconds / 1000
 const refusedMessage = (said: string | undefined): string =>
   [
     `RESO's Assistant refused this request${said === undefined ? '.' : `: ${said}`}`,
-    'If the credentials file is current and the account has access to the Assistant, the refusal may have come from the network in front of the Assistant, such as a firewall or a VPN, and not from sign-in.',
+    'If the credential or the sign-in is current and the account has access to the Assistant, the refusal may have come from the network in front of the Assistant, such as a firewall or a VPN, and not from sign-in.',
     NEVER_IN_CHAT
   ].join(' ');
 
@@ -357,6 +384,32 @@ const withProgress = async <T>(work: Promise<T>, context: AskContext, deps: AskD
   return work.finally(() => clearInterval(timer));
 };
 
+type SessionCredential =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'token'; readonly accessToken: string }
+  | { readonly kind: 'failed'; readonly result: AskToolResult };
+
+/**
+ * The signed-in person's current access token, renewed first when it is close to expiring.
+ *
+ * A sign-in the Cert API no longer honors is dropped and said to have ended. Any other failure to renew leaves it in
+ * place, since the next question may find the Cert API reachable again. Either way nothing is sent.
+ */
+const sessionCredential = async (sessions: ResoSessionStore): Promise<SessionCredential> => {
+  const session = sessions.current();
+  if (session === undefined) return { kind: 'none' };
+  try {
+    return { kind: 'token', accessToken: await session.accessToken() };
+  } catch (error) {
+    if (isSignInFailure(error) && error.status === 401) {
+      await sessions.end();
+      return { kind: 'failed', result: failed(ASK_SIGN_IN_ENDED_MESSAGE) };
+    }
+    const why = isSignInFailure(error) ? ` ${error.message}` : '';
+    return { kind: 'failed', result: failed(`The RESO sign-in could not be renewed, so nothing was sent.${why}`) };
+  }
+};
+
 /** Builds the handler. The defaults ask for real; a test passes an environment and a runner of its own. */
 export const createAskHandler =
   (overrides: Partial<AskDependencies> = {}) =>
@@ -367,6 +420,7 @@ export const createAskHandler =
       timeoutMs: ASK_TIMEOUT_MS,
       progressIntervalMs: ASK_PROGRESS_INTERVAL_MS,
       now: Date.now,
+      sessions: resoSessions,
       ...overrides
     };
     const question = typeof args.question === 'string' ? args.question.trim() : '';
@@ -376,11 +430,19 @@ export const createAskHandler =
         `The question is ${question.length} characters, and the most that can be sent is ${ASK_MAX_QUESTION_LENGTH}. Include only what the question needs. Nothing was sent.`
       );
     }
+    // A person who signed in asks as themselves. Otherwise the credential is the one the server was started with.
+    const signedIn = await sessionCredential(deps.sessions);
+    if (signedIn.kind === 'failed') return signedIn.result;
+    if (signedIn.kind === 'token') {
+      const env = askSessionEnv(deps.env, signedIn.accessToken);
+      const run = await withProgress(deps.run({ question, env: askCommandEnv(env), timeoutMs: deps.timeoutMs }), context, deps);
+      return resultFrom(run, { ...deps, env });
+    }
     const credential = askCredentialState(deps.env);
     if (credential.kind === 'none') return failed(ASK_NO_CREDENTIAL_MESSAGE);
     if (credential.kind === 'incomplete') {
       return failed(
-        `The ${ASK_TOOL_NAME} tool needs a RESO credential, and the one this MCP server has is incomplete: ${credential.missing.join(', ')} ${credential.missing.length === 1 ? 'is' : 'are'} missing. Nothing was sent. ${HOW_TO_ADD} ${NEVER_IN_CHAT}`
+        `The ${ASK_TOOL_NAME} tool needs a RESO credential, and the one this MCP server has is incomplete: ${credential.missing.join(', ')} ${credential.missing.length === 1 ? 'is' : 'are'} missing. Nothing was sent. ${ASK_HOW_TO_ADD_CREDENTIAL} ${ASK_SIGN_IN_HINT} ${NEVER_IN_CHAT}`
       );
     }
     const run = await withProgress(deps.run({ question, env: askCommandEnv(deps.env), timeoutMs: deps.timeoutMs }), context, deps);

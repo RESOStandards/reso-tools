@@ -19,6 +19,7 @@ import type { ODataClient } from '@reso-standards/reso-client';
 import { generateMetadataReport } from '@reso-standards/reso-metadata-utils';
 import { ASK_TOOL_NAME, type AskContext, handleAsk } from './ask.js';
 import {
+  AUTHORIZE_TOOL_NAME,
   CLIENT_CREDENTIAL_ARG_NAMES,
   CREDENTIAL_ARG_NAMES,
   ENV_AUTH_TOKEN,
@@ -29,6 +30,7 @@ import {
   ENV_SCOPE,
   ENV_TOKEN_URI
 } from './auth-env.js';
+import { type ResoSignInContext, handleResoSignIn, wantsResoSignIn } from './reso-sign-in.js';
 
 /** Auth args common to most tools. */
 interface AuthArgs {
@@ -368,8 +370,12 @@ const tokenEndpointLabel = (tokenUrl: string): string | undefined => {
  * other tools will actually use. Called with no arguments it checks the server environment, which is
  * the point of the tool: a user confirms the setup works without putting a credential in the
  * conversation. The result reports the mode, the channel and the endpoint, and no credential.
+ *
+ * With the RESO flag it does a different job, for a different service: it signs the person in to RESO for the `ask`
+ * tool (`reso-sign-in.ts`). The data server's credential is not read on that path and is sent nowhere.
  */
-export const handleAuthorize = async (args: Record<string, unknown>): Promise<HandlerResult> => {
+export const handleAuthorize = async (args: Record<string, unknown>, context: ResoSignInContext = {}): Promise<HandlerResult> => {
+  if (wantsResoSignIn(args)) return handleResoSignIn(args, context);
   const { scope } = args as { scope?: string };
   const { auth, source } = resolveAuth(args as AuthArgs, process.env);
 
@@ -684,11 +690,11 @@ export const handleMetadataReport = async (args: Record<string, unknown>): Promi
 
 // ── Handler Map ──
 
-/** What a handler may use besides its arguments. Only `ask` reports progress. */
-export type HandlerContext = AskContext;
+/** What a handler may use besides its arguments. Only `ask` reports progress, and only `authorize` prompts. */
+export type HandlerContext = AskContext & ResoSignInContext;
 
 export const handlers: Readonly<Record<string, (args: Record<string, unknown>, context?: HandlerContext) => Promise<HandlerResult>>> = {
-  authorize: handleAuthorize,
+  [AUTHORIZE_TOOL_NAME]: handleAuthorize,
   query: handleQuery,
   metadata: handleMetadata,
   create: handleCreate,
