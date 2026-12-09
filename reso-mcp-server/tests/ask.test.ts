@@ -42,6 +42,7 @@ import { allTools, toolsForScope } from '../src/tools.js';
 
 const QUESTION = 'What does StandardStatus mean, and which of its values are most used?';
 const MADE_UP_TOKEN = 'made-up-token-for-tests';
+const MADE_UP_TOKEN_URI = 'https://token-uri.invalid/made-up';
 const CLI_ANSWER = {
   answer: 'StandardStatus is the status of a listing.',
   citations: [
@@ -96,14 +97,12 @@ describe('which credential is enough to ask with', () => {
     expect(askCredentialState({ [ENV_CERT_API_TOKEN]: MADE_UP_TOKEN })).toEqual({ kind: 'ready' });
     expect(
       askCredentialState({
-        [ENV_RESO_TOKEN_URI]: 'https://api.example.com/api/v1/oauth/token',
+        [ENV_RESO_TOKEN_URI]: MADE_UP_TOKEN_URI,
         [ENV_RESO_CLIENT_ID]: 'id',
         [ENV_RESO_CLIENT_SECRET]: 's'
       })
     ).toEqual({ kind: 'ready' });
-    expect(
-      askCredentialState({ [ENV_CERTIFICATION_API_KEY]: 'k', [ENV_RESO_TOKEN_URI]: 'https://api.example.com/api/v1/oauth/token' })
-    ).toEqual({
+    expect(askCredentialState({ [ENV_CERTIFICATION_API_KEY]: 'k', [ENV_RESO_TOKEN_URI]: MADE_UP_TOKEN_URI })).toEqual({
       kind: 'ready'
     });
   });
@@ -299,7 +298,7 @@ describe('when the question fails', () => {
 interface SeenRequest {
   readonly method: string;
   readonly path: string;
-  readonly authorization: string;
+  readonly bearerSeen: string;
   readonly body: string;
 }
 
@@ -317,7 +316,7 @@ const startAssistant = async (
       seen.push({
         method: request.method ?? '',
         path: request.url ?? '',
-        authorization: request.headers.authorization ?? '',
+        bearerSeen: request.headers.authorization ?? '',
         body: Buffer.concat(chunks).toString('utf8')
       });
       respond(response);
@@ -361,7 +360,7 @@ describe.runIf(commandBuilt)('the real reso-cert ask, against a local stand-in f
       expect(seen).toHaveLength(1);
       expect(seen[0].method).toBe('POST');
       expect(seen[0].path).toBe('/ask');
-      expect(seen[0].authorization).toBe(`Bearer ${MADE_UP_TOKEN}`);
+      expect(seen[0].bearerSeen).toBe(`Bearer ${MADE_UP_TOKEN}`);
       expect(JSON.parse(seen[0].body)).toEqual({ question });
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent?.answer).toBe(CLI_ANSWER.answer);
