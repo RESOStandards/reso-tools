@@ -2406,8 +2406,9 @@ program
 program
   .command('shell')
   .description(
-    "Sign in with a code emailed to you, then ask RESO's Assistant questions with follow-ups. " +
-      'Anyone who can sign in to certification.reso.org can sign in; asking needs member access. ' +
+    "Sign in with a code emailed to you, then ask RESO's Assistant questions with follow-ups and run any reso-cert " +
+      'command as yourself, with no credentials file. Anyone who can sign in to certification.reso.org can sign in; ' +
+      'asking needs member access. ' +
       'Exit code 0 after signing out, 1 when sign-in was not completed, 2 on any other error.'
   )
   .option('--email <address>', 'The address you sign in to certification.reso.org with. Asked for when not given.')
@@ -2418,6 +2419,9 @@ program
       ...(opts.email === undefined ? {} : { email: opts.email }),
       ...(opts.url === undefined ? {} : { url: opts.url }),
       ...(opts.origin === undefined ? {} : { origin: opts.origin }),
+      // The commands the shell runs are this program's own, read from it, so the two can never differ.
+      commands: program.commands.flatMap(command => [command.name(), ...command.aliases()]),
+      ...(process.argv[1] === undefined ? {} : { entry: process.argv[1] }),
       mask: maskSecrets,
       onSecret: value => {
         registerSecret(value);

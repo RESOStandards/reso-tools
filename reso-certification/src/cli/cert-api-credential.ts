@@ -11,6 +11,7 @@
 import { ensureHttps, isLoopbackHost } from '../sdk/common.js';
 import { exchangeClientCredentials } from './auth.js';
 import { registerSecret } from './secrets.js';
+import { shellAuthorization, signedInShellOrigin } from './signed-in-shell.js';
 
 /** A bearer token for the Cert API, given directly rather than minted. */
 export const CERT_API_TOKEN_VARIABLE = 'CERT_API_TOKEN';
@@ -76,6 +77,8 @@ const tokenUriRefusal = (tokenUri: string): string => {
  * silently become a different address. The API is expected at an origin's root.
  */
 export const resolveCertApiOrigin = (input: { readonly url?: string; readonly env: NodeJS.ProcessEnv }): string => {
+  const shell = signedInShellOrigin(input.env);
+  if (shell !== undefined) return shellCertApiOrigin(shell, input.url);
   if (input.url !== undefined) {
     const secured = ensureHttps(input.url, '--url');
     const parsed = new URL(secured);
@@ -95,6 +98,21 @@ export const resolveCertApiOrigin = (input: { readonly url?: string; readonly en
   const origin = certApiOriginFromTokenUri(secured);
   if (origin === undefined) throw new Error(tokenUriRefusal(secured));
   return origin;
+};
+
+/** Refusal for a Cert API other than the one the shell's person signed in at. */
+const differentApiInShell = (asked: string, signedInAt: string): string =>
+  `You are signed in at ${signedInAt}, and your sign-in is only sent there, so nothing was sent to ${asked}. Leave the shell to use another Cert API.`;
+
+/**
+ * The Cert API origin inside the signed-in shell: where the person signed in. A `--url` is accepted only when it names
+ * that same origin, since the session's token is never sent anywhere else.
+ */
+const shellCertApiOrigin = (signedInAt: string, url: string | undefined): string => {
+  if (url === undefined) return signedInAt;
+  const asked = new URL(ensureHttps(url, '--url')).origin;
+  if (asked !== signedInAt) throw new Error(differentApiInShell(asked, signedInAt));
+  return signedInAt;
 };
 
 /**
@@ -136,6 +154,12 @@ export const resolveCertApiAuthorization = async (input: {
   readonly origin: string;
   readonly exchange?: ClientCredentialsExchange;
 }): Promise<string> => {
+  const shell = signedInShellOrigin(input.env);
+  if (shell !== undefined) {
+    // The session's token goes only to the Cert API it was issued by.
+    if (input.origin !== shell) throw new Error(differentApiInShell(input.origin, shell));
+    return shellAuthorization('cert-api');
+  }
   const bearer = present(input.env[CERT_API_TOKEN_VARIABLE]);
   if (bearer !== undefined) {
     registerSecret(bearer);

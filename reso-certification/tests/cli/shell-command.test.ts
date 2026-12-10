@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { HISTORY_TURNS, MAX_CODE_ATTEMPTS, SHELL_EXIT, type ShellIo, describeSession, runShell } from '../../src/cli/shell-command.js';
+import type { ShellCredentials } from '../../src/cli/shell-commands.js';
 import { CODE_NOT_ACCEPTED, SIGN_IN_ENDED } from '../../src/sign-in/sign-in.js';
 import type { SignedInSession } from '../../src/sign-in/signed-in-session.js';
 
@@ -20,6 +21,7 @@ const jwtFor = (claims: Readonly<Record<string, unknown>>, tag: string): string 
 
 const ACCESS = jwtFor({ sub: 'subject-0001' }, 'access');
 const REFRESH = 'SENTINEL-refresh-token-for-tests';
+const SERVICES_TOKEN = 'SENTINEL-services-token-for-tests';
 
 const MEMBER = { authenticated: true, isAdmin: false, email: EMAIL, fullName: 'Pat Person', groups: [] };
 const NOT_MEMBER = { authenticated: false, code: 'desktop_not_available', message: 'The desktop app is for RESO members.' };
@@ -50,6 +52,15 @@ interface World {
   readonly ask?: (call: Call, init: RequestInit | undefined) => Response | Promise<Response>;
 }
 
+/** A JSON body as an object; the token endpoint's form body as the string it is. */
+const parseBody = (body: string): unknown => {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return body;
+  }
+};
+
 /** A stub of both services, recording every call. */
 const services = (world: World = {}) => {
   const calls: Call[] = [];
@@ -57,7 +68,7 @@ const services = (world: World = {}) => {
     const call: Call = {
       method: init?.method ?? 'GET',
       url: String(input),
-      body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      body: typeof init?.body === 'string' ? parseBody(init.body) : undefined
     };
     calls.push(call);
     const route = `${call.method} ${call.url}`;
@@ -72,6 +83,7 @@ const services = (world: World = {}) => {
     }
     if (route === `GET ${API}/api/v1/session`) return json(world.session?.status ?? 200, world.session?.body ?? MEMBER);
     if (route === `DELETE ${API}/api/v1/session`) return json(200, { success: true });
+    if (route === `POST ${API}/api/v1/oauth/token`) return json(200, { access_token: SERVICES_TOKEN, expires_in: 3600 });
     if (route === `POST ${ASSISTANT}/ask`) {
       return world.ask?.(call, init) ?? json(200, answerTo((call.body as { question: string }).question));
     }
@@ -422,5 +434,116 @@ describe('describing the session', () => {
     expect(describeSession({ kind: 'signed-in', person: { isAdmin: true, fullName: 'Pat Person' } })).toBe(
       'Signed in as Pat Person.\nQuestions to the Assistant are available.'
     );
+  });
+});
+
+describe('running commands as the person signed in', () => {
+  const COMMANDS = ['cloud', 'restore', 'validate', 'ask', 'shell'];
+
+  /** A stand-in for the CLI: records each command and asks for the tokens it is told to. */
+  const cli = (exitCode = 0, needs: ReadonlyArray<'cert-api' | 'services'> = []) => {
+    const ran: { argv: ReadonlyArray<string>; tokens: string[] }[] = [];
+    const runCommand = vi.fn(async (argv: ReadonlyArray<string>, credentials: ShellCredentials) => {
+      const tokens: string[] = [];
+      for (const kind of needs) tokens.push(await credentials.token(kind));
+      ran.push({ argv, tokens });
+      return exitCode;
+    });
+    return { runCommand, ran };
+  };
+
+  it('runs a typed command with the session as its credential, and asks everything else', async () => {
+    const { fetch, routes } = services();
+    const runner = cli(0, ['cert-api', 'services']);
+    const term = scripted([EMAIL, CODE, 'reso-cert cloud status --json', 'What is a lockbox', '/exit']);
+    const code = await runShell({
+      io: term.io,
+      apiOrigin: API,
+      assistantOrigin: ASSISTANT,
+      fetch,
+      commands: COMMANDS,
+      runCommand: runner.runCommand
+    });
+
+    expect(code).toBe(SHELL_EXIT.left);
+    expect(runner.ran).toEqual([{ argv: ['cloud', 'status', '--json'], tokens: [ACCESS, SERVICES_TOKEN] }]);
+    expect(routes()).toContain('POST /api/v1/oauth/token');
+    expect(term.printed.join('\n')).toContain('Answer to: What is a lockbox');
+    expect(term.noted).toContain('Type a question or a reso-cert command, or /help. /exit signs out.');
+  });
+
+  it('asks a line ending in a question mark, and /ask, even when they start with a command name', async () => {
+    const { fetch, calls } = services();
+    const runner = cli();
+    const term = scripted([EMAIL, CODE, 'validate my payload?', '/ask restore what it does', '/exit']);
+    await runShell({ io: term.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch, commands: COMMANDS, runCommand: runner.runCommand });
+    expect(runner.ran).toEqual([]);
+    expect(questionsSent(calls).map(sent => sent.question)).toEqual(['validate my payload?', 'restore what it does']);
+  });
+
+  it('keeps one services token for the session across commands', async () => {
+    const { fetch, routes } = services();
+    const runner = cli(0, ['services']);
+    const term = scripted([EMAIL, CODE, 'cloud status', 'cloud status', '/exit']);
+    await runShell({ io: term.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch, commands: COMMANDS, runCommand: runner.runCommand });
+    expect(runner.ran).toHaveLength(2);
+    expect(routes().filter(route => route === 'POST /api/v1/oauth/token')).toHaveLength(1);
+  });
+
+  it('hands the terminal to a command and takes it back, and says a nonzero exit code', async () => {
+    const order: string[] = [];
+    const runner = cli(2);
+    const term = scripted([EMAIL, CODE, 'restore --run x', '/exit']);
+    const io: ShellIo = {
+      ...term.io,
+      suspend: () => {
+        order.push('suspend');
+        return () => order.push('resume');
+      }
+    };
+    const runCommand = async (argv: ReadonlyArray<string>, credentials: ShellCredentials) => {
+      order.push('run');
+      return runner.runCommand(argv, credentials);
+    };
+    await runShell({ io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch: services().fetch, commands: COMMANDS, runCommand });
+    expect(order).toEqual(['suspend', 'run', 'resume']);
+    expect(term.noted).toContain('(exit code 2)');
+  });
+
+  it('says where the person is for shell, lists the commands in /help, and runs nothing without commands', async () => {
+    const runner = cli();
+    const term = scripted([EMAIL, CODE, 'shell', '/help', '/exit']);
+    await runShell({
+      io: term.io,
+      apiOrigin: API,
+      assistantOrigin: ASSISTANT,
+      fetch: services().fetch,
+      commands: COMMANDS,
+      runCommand: runner.runCommand
+    });
+    expect(term.noted).toContain('You are in the shell already. Type /help for what it can do.');
+    expect(term.printed.at(-1)).toContain('Commands: cloud, restore, validate, ask');
+    expect(runner.ran).toEqual([]);
+
+    const { fetch, calls } = services();
+    const plain = scripted([EMAIL, CODE, 'cloud status', '/exit']);
+    await runShell({ io: plain.io, apiOrigin: API, assistantOrigin: ASSISTANT, fetch });
+    expect(questionsSent(calls).map(sent => sent.question)).toEqual(['cloud status']);
+  });
+
+  it('shows no token from a command run anywhere', async () => {
+    const runner = cli(0, ['cert-api', 'services']);
+    const term = scripted([EMAIL, CODE, 'cloud status', '/whoami', '/exit']);
+    await runShell({
+      io: term.io,
+      apiOrigin: API,
+      assistantOrigin: ASSISTANT,
+      fetch: services().fetch,
+      commands: COMMANDS,
+      runCommand: runner.runCommand
+    });
+    expect(term.everything()).not.toContain(ACCESS);
+    expect(term.everything()).not.toContain(SERVICES_TOKEN);
+    expect(term.everything()).not.toContain(REFRESH);
   });
 });

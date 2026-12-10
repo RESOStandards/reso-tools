@@ -18,6 +18,7 @@ import {
   resolveCertApiAuthorization,
   resolveCertApiOrigin
 } from './cert-api-credential.js';
+import { signedInShellOrigin } from './signed-in-shell.js';
 import { type TerminalOptions, renderMarkdownForTerminal } from './terminal-markdown.js';
 
 export const ASSISTANT_ORIGIN_VARIABLE = 'RESO_ASSISTANT_ORIGIN';
@@ -58,7 +59,8 @@ export const resolveAssistantOrigin = (input: { readonly origin?: string; readon
  * from the credentials file, else the older API key. The Cert API's address is needed only to mint a token.
  */
 const authorizationFor = async (options: AskCommandOptions, env: NodeJS.ProcessEnv): Promise<string> => {
-  const needsCertApi = present(env[CERT_API_TOKEN_VARIABLE]) === undefined;
+  // In the signed-in shell the sign-in is the credential, so the Cert API it belongs to is always needed.
+  const needsCertApi = signedInShellOrigin(env) !== undefined || present(env[CERT_API_TOKEN_VARIABLE]) === undefined;
   const origin = needsCertApi ? resolveCertApiOrigin({ ...(options.url === undefined ? {} : { url: options.url }), env }) : '';
   return resolveCertApiAuthorization({ env, origin });
 };
