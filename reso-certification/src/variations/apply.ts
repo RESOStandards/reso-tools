@@ -20,6 +20,9 @@
  * - A COMMENT ALREADY ON THE THREAD IS NOT SENT AGAIN. The service appends every comment it receives, so the
  *   same sheet applied twice would say everything twice.
  *
+ * The save also sends back the stored `certificationRequestId`. The service sets it from the request alone, so a
+ * merge that leaves it out deletes it from the stored report. The read-back checks that it is still there.
+ *
  * The pool row is read as well as the report. They can disagree: a comment-only save from elsewhere clears the
  * pool row's requested action while the report keeps the flag. A row whose report already shows its decision is
  * still sent when its pool row says something else, so a re-run repairs the pool instead of skipping the row.
@@ -89,7 +92,18 @@ export interface StoredChange {
 /** The stored report, as far as this module reads it. */
 export interface StoredReport {
   readonly changes: ReadonlyArray<StoredChange>;
+  /**
+   * The certification run the report came from. The service takes this from the save request only, with no
+   * fallback to the stored value, so a save that leaves it out removes it from the stored report. Every save
+   * sends it back as read.
+   */
+  readonly certificationRequestId?: string;
+  /** The stored description. The service keeps it when a save sends none; sending it back makes that explicit. */
+  readonly description?: string;
 }
+
+/** Used only when the stored report carries no description of its own. */
+const DEFAULT_DESCRIPTION = 'RESO Data Dictionary Change Log';
 
 /** The decision an item carries, as the three flags. */
 interface Flags {
@@ -293,6 +307,12 @@ export const verifyApplied = (plan: ApplyPlan, after: StoredReport): ReadonlyArr
   });
 };
 
+/** The report-level values the save must keep: empty when the report read back still carries them. */
+export const verifyReportKept = (before: StoredReport, after: StoredReport): ReadonlyArray<string> =>
+  before.certificationRequestId !== undefined && after.certificationRequestId !== before.certificationRequestId
+    ? [`the report's certificationRequestId was ${before.certificationRequestId} and is now ${after.certificationRequestId ?? 'missing'}`]
+    : [];
+
 /** Items whose pool row, after the save, does not carry the requested action the sent flags give. */
 export const verifyPool = (plan: ApplyPlan, pooledAfter: ReadonlyMap<string, string | null>): ReadonlyArray<string> =>
   plan.items.flatMap(item => {
@@ -353,7 +373,11 @@ export const readStoredReportViaService = async (
       `${what}: there is no report under review for provider ${input.coordinates.providerUoi}, system ${input.coordinates.providerUsi}, recipient ${input.coordinates.recipientUoi}, DD ${input.coordinates.version}.`
     );
   }
-  return { changes: body.changes as ReadonlyArray<StoredChange> };
+  return {
+    changes: body.changes as ReadonlyArray<StoredChange>,
+    ...(typeof body.certificationRequestId === 'string' ? { certificationRequestId: body.certificationRequestId } : {}),
+    ...(typeof body.description === 'string' ? { description: body.description } : {})
+  };
 };
 
 const lockFrom = (body: unknown): LockHolderInfo | undefined => {
@@ -409,7 +433,8 @@ export const applyVariationDecisionsViaService = async (
     // A DELTA: no `replaceReviewRows`, so the service merges these items and authorizes no delete. The editor is
     // left empty for the service to record from the caller's token.
     body: JSON.stringify({
-      description: 'RESO Data Dictionary Change Log',
+      description: stored.description ?? DEFAULT_DESCRIPTION,
+      ...(stored.certificationRequestId !== undefined ? { certificationRequestId: stored.certificationRequestId } : {}),
       ...input.coordinates,
       changes: plan.items.map(item => item.change),
       editorInfo: []
@@ -436,5 +461,9 @@ export const applyVariationDecisionsViaService = async (
   }
 
   const after = await readStoredReportViaService(input);
-  return { plan, sent: true, mismatches: [...verifyApplied(plan, after), ...verifyPool(plan, await readPool())] };
+  return {
+    plan,
+    sent: true,
+    mismatches: [...verifyReportKept(stored, after), ...verifyApplied(plan, after), ...verifyPool(plan, await readPool())]
+  };
 };

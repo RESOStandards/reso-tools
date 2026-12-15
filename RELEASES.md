@@ -22,6 +22,13 @@
 - **`ask` and `shell` find the Assistant at its own address**, `https://assistant.reso.org/api`, with nothing to set.
   `--origin` or `RESO_ASSISTANT_ORIGIN` still points them elsewhere, such as a local Assistant.
 
+### Variations: `apply-variation-decisions` keeps the report's certification request ID
+
+- **A save no longer removes the report's `certificationRequestId`.** The service stores that ID only from the save
+  request, so a merge that left it out removed it from the stored report. The command now sends back the ID it read,
+  and the stored description with it, so a merge changes only the items on the sheet.
+- After the save, the read-back checks that the ID is still on the report and names it if it is not.
+
 ### Variations: a warning when a met suggestion's related element is missing
 
 - Some suggested mappings name a related element as well as the suggested one, such as `PropertySubType = Farm`
