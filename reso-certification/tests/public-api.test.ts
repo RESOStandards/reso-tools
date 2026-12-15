@@ -7,10 +7,16 @@ import * as packageRoot from '../src/index.js';
  * repository and not for anyone installing it, RESO's cloud job included.
  */
 describe('the package root', () => {
-  it.each(['runComplianceTests', 'runCoreCompliance', 'runAddEditCompliance', 'runRcfCompliance', 'fingerprintRcfInput'])(
-    'exports %s',
-    name => {
-      expect(typeof (packageRoot as Readonly<Record<string, unknown>>)[name]).toBe('function');
-    }
-  );
+  it.each([
+    'runComplianceTests',
+    'runCoreCompliance',
+    'runAddEditCompliance',
+    'runRcfCompliance',
+    'fingerprintRcfInput',
+    // The desktop submits a variations report through these once it builds on this release, rather than its own copy.
+    'submitVariationsReportViaService',
+    'packRunFolder'
+  ])('exports %s', name => {
+    expect(typeof (packageRoot as Readonly<Record<string, unknown>>)[name]).toBe('function');
+  });
 });

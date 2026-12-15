@@ -150,6 +150,16 @@ export type {
   FindVariationsInput
 } from './variations/index.js';
 
+// ── Submitting a variations report for review, with its run's folder ──
+//
+// The shared path the CLI uses, and the one the desktop moves to once it builds on this release: the desktop keeps its
+// own copy of the packing rules until then (reso-tools-private `reso-desktop-client/src/run-folder.ts`).
+
+export { submitVariationsReportViaService } from './variations/submit.js';
+export type { RunFolderSummary, SubmitVariationsReportInput, SubmitVariationsReportResult } from './variations/submit.js';
+export { RUN_FOLDER_MAX_BYTES, packRunFolder } from './variations/run-folder.js';
+export type { LeftOut, PackRunFolderResult, PackedRunFolder, RunFolderFile } from './variations/run-folder.js';
+
 // ── Cloud runs (start a run in RESO's cloud; read where each stands) ──
 
 export {

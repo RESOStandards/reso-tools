@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { SUBMITTABLE_REPORT_FILENAME, readRcfReportIdentity, submittableVariationsReport } from '../../src/cli/rcf-command.js';
@@ -107,10 +109,14 @@ describe('the report rcf writes for submit', () => {
       IDENTITY,
       GENERATED_ON
     );
-    expect(await submitVariationsReportViaService({ report, dryRun: true })).toEqual({
+    // Every submission carries its run's folder, so the dry run is given one, as an RCF run leaves it.
+    const runFolder = await mkdtemp(join(tmpdir(), 'rcf-identity-'));
+    await writeFile(join(runFolder, 'metadata-report.json'), '{}\n');
+    expect(await submitVariationsReportViaService({ report, runFolder, dryRun: true })).toEqual({
       ...IDENTITY,
       version: '2.1',
       changeCount: 2,
+      runFolder: expect.objectContaining({ files: [{ path: 'metadata-report.json', bytes: 3 }], leftOut: [] }),
       dryRun: true
     });
   });

@@ -301,7 +301,8 @@ export interface UploadSlot {
   readonly maxBytes: number;
 }
 
-const uploadSlotOf = (body: unknown): UploadSlot | undefined => {
+/** A slot from a service's answer, or `undefined` when it is not one. Shared by every presigned upload. */
+export const uploadSlotOf = (body: unknown): UploadSlot | undefined => {
   if (!isRecord(body) || !nonEmpty(body.uploadId) || !nonEmpty(body.url) || !nonEmpty(body.expiresAt) || !isRecord(body.fields)) {
     return undefined;
   }

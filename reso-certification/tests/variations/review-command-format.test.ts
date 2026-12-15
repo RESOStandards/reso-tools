@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ITEMS_CLEAR_NOTE,
   displayMapping,
   displayVariationKey,
   duplicateVariationKeys,
   formatEndorsementStatusTable,
   formatProvenance,
-  formatReviewItemsTable
+  formatReviewItemsTable,
+  itemsClearLines
 } from '../../src/cli/variations-review-command.js';
 import type { VariationReviewItem } from '../../src/variations/review.js';
 
@@ -149,5 +151,17 @@ describe('the empty case says which question was asked', () => {
 
   it('names the status instead when one was asked for', () => {
     expect(formatEndorsementStatusTable([], 'resolved')).toBe("No submissions with review status 'resolved'.");
+  });
+});
+
+describe('how items clear, said after find-variations and list-variation-reviews', () => {
+  it('is the wording Josh approved, verbatim', () => {
+    expect(ITEMS_CLEAR_NOTE).toBe('Items clear on your next run once your metadata covers them. Retest and submit after a change.');
+  });
+
+  it('follows any list with items, and nothing follows an empty one', () => {
+    expect(itemsClearLines(1)).toEqual([ITEMS_CLEAR_NOTE]);
+    expect(itemsClearLines(12)).toEqual([ITEMS_CLEAR_NOTE]);
+    expect(itemsClearLines(0)).toEqual([]);
   });
 });

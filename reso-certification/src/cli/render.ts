@@ -2,7 +2,7 @@
  * Progress rendering bridge — maps SDK ProgressCallback to listr2 tasks.
  */
 
-import { parseReplicationProgress, summarizeReplicationProgress } from '@reso-standards/reso-common';
+import { humanizeBytes, parseReplicationProgress, summarizeReplicationProgress } from '@reso-standards/reso-common';
 import chalk from 'chalk';
 import {
   LISTR_LOGGER_STDERR_LEVELS,
@@ -17,7 +17,18 @@ import {
 import { runComplianceTests } from '../sdk/index.js';
 import { RUN_ADD_EDIT_SCENARIOS, RUN_CORE_SCENARIOS, RUN_ENTITY_EVENT_SCENARIOS } from '../sdk/step-names.js';
 import type { ComplianceConfig, CoreProgressDetail, CoreResourcePhase, PipelineResult, StepProgress, StepStatus } from '../sdk/types.js';
+import type { RunFolderSummary } from '../variations/submit.js';
 import { maskSecrets } from './secrets.js';
+
+/**
+ * What of the run's folder went with a push, or would on a dry run: one line with the count and the sizes, each file
+ * with its size when `listFiles` is set (a dry run lists them), and each entry left out with why.
+ */
+export const runFolderLines = (folder: RunFolderSummary, verb: string, listFiles = false): ReadonlyArray<string> => [
+  `  ${verb} the run's folder: ${folder.files.length} file(s), ${humanizeBytes(folder.totalBytes)} in all, ${humanizeBytes(folder.bytes)} packed.`,
+  ...(listFiles ? folder.files.map(file => `    ${file.path} (${humanizeBytes(file.bytes)})`) : []),
+  ...(folder.leftOut.length > 0 ? ['  Left out:', ...folder.leftOut.map(entry => `    ${entry.name}: ${entry.reason}`)] : [])
+];
 
 /** Rendering mode derived from CLI flags. */
 export type RenderMode = 'default' | 'verbose' | 'silent';

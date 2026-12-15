@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { collectFailures, collectOptionalUnsupported, humanizeDuration, printRunSummary, runHeaderSummary } from '../../src/cli/render.js';
+import {
+  collectFailures,
+  collectOptionalUnsupported,
+  humanizeDuration,
+  printRunSummary,
+  runFolderLines,
+  runHeaderSummary
+} from '../../src/cli/render.js';
 import type { PipelineResult } from '../../src/sdk/types.js';
 
 describe('humanizeDuration', () => {
@@ -192,5 +199,37 @@ describe('printRunSummary — certification', () => {
 
   it('says nothing when the run is eligible', () => {
     expect(captured(resultWith({ valid: true }))).not.toContain('Not eligible');
+  });
+});
+
+describe('runFolderLines', () => {
+  const folder = {
+    files: [
+      { path: 'metadata-report.json', bytes: 3_145_728 },
+      { path: 'report.json', bytes: 2048 }
+    ],
+    totalBytes: 3_147_776,
+    bytes: 524_288,
+    sha256: 'a'.repeat(64),
+    leftOut: []
+  };
+
+  it("says what of the run's folder went, in one line", () => {
+    expect(runFolderLines(folder, 'Stored')).toEqual(["  Stored the run's folder: 2 file(s), 3.0 MB in all, 512.0 KB packed."]);
+  });
+
+  it('lists each file with its size when asked, as a dry run does, and names what was left out and why', () => {
+    const leftOut = [
+      { name: 'config.json', reason: 'not written by a run' },
+      { name: 'report-detailed.json', reason: 'holds what looks like a bearer token' }
+    ];
+    expect(runFolderLines({ ...folder, leftOut }, 'Would send', true)).toEqual([
+      "  Would send the run's folder: 2 file(s), 3.0 MB in all, 512.0 KB packed.",
+      '    metadata-report.json (3.0 MB)',
+      '    report.json (2.0 KB)',
+      '  Left out:',
+      '    config.json: not written by a run',
+      '    report-detailed.json: holds what looks like a bearer token'
+    ]);
   });
 });
