@@ -16,7 +16,8 @@ import {
   planApply,
   poolActionsFor,
   verifyApplied,
-  verifyPool
+  verifyPool,
+  verifyReportKept
 } from '../../src/variations/apply.js';
 import type { VariationReviewItem } from '../../src/variations/review.js';
 
@@ -241,6 +242,19 @@ describe('verifyPool', () => {
   });
 });
 
+describe('verifyReportKept', () => {
+  it('is empty when the id is unchanged, or when the report had none to keep', () => {
+    expect(verifyReportKept({ ...STORED, certificationRequestId: 'CR-1' }, { ...STORED, certificationRequestId: 'CR-1' })).toEqual([]);
+    expect(verifyReportKept(STORED, STORED)).toEqual([]);
+  });
+
+  it('names an id that changed or went missing', () => {
+    expect(verifyReportKept({ ...STORED, certificationRequestId: 'CR-1' }, { ...STORED, certificationRequestId: 'CR-2' })).toEqual([
+      "the report's certificationRequestId was CR-1 and is now CR-2"
+    ]);
+  });
+});
+
 describe('verifyApplied', () => {
   const p = plan([
     { resourceName: 'Property', fieldName: 'Appliances', lookupValue: 'Local Grill', action: 'ignore', comment: 'Ignored.' }
@@ -346,8 +360,24 @@ describe('applyVariationDecisionsViaService', () => {
     expect(init.method).toBe('POST');
     const body = JSON.parse(String(init.body));
     expect(body).not.toHaveProperty('replaceReviewRows');
-    expect(body).toMatchObject({ ...COORDINATES, editorInfo: [] });
+    expect(body).toMatchObject({ ...COORDINATES, editorInfo: [], description: 'RESO Data Dictionary Change Log' });
+    expect(body).not.toHaveProperty('certificationRequestId');
     expect(body.changes).toEqual(result.plan.items.map(i => i.change));
+  });
+
+  it('sends back the stored certificationRequestId and description, because the service keeps only what a save sends', async () => {
+    const kept = { certificationRequestId: 'CR-1', description: 'Stored description' };
+    stub([ok({ ...STORED, ...kept }), ok(POOL_BEFORE), ok({ variationsReportId: 'r' }), ok({ ...AFTER, ...kept }), ok(POOL_AFTER)]);
+    const result = await applyVariationDecisionsViaService({ coordinates: COORDINATES, rows: ROWS, bearerToken: 'tok', now: NOW });
+    expect(result).toMatchObject({ sent: true, mismatches: [] });
+    const body = JSON.parse(String((fetchMock.mock.calls[2] as [string, RequestInit])[1].body));
+    expect(body).toMatchObject(kept);
+  });
+
+  it('reports a report that lost its certificationRequestId in the save', async () => {
+    stub([ok({ ...STORED, certificationRequestId: 'CR-1' }), ok(POOL_BEFORE), ok({ variationsReportId: 'r' }), ok(AFTER), ok(POOL_AFTER)]);
+    const result = await applyVariationDecisionsViaService({ coordinates: COORDINATES, rows: ROWS, bearerToken: 'tok', now: NOW });
+    expect(result.mismatches).toEqual(["the report's certificationRequestId was CR-1 and is now missing"]);
   });
 
   it('reports a pool row that did not take the decision', async () => {
