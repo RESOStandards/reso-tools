@@ -4,6 +4,7 @@
   "workspaces": [
     "reso-common",
     "reso-metadata-utils",
+    "reso-report-utils",
     "odata-expression-parser",
     "reso-validation",
     "reso-client",
@@ -24,7 +25,7 @@
     "scan:pack:certification": "node scripts/scan-pack.mjs @reso-standards/reso-certification",
     "lint": "biome check .",
     "lint:fix": "biome check --fix .",
-    "typecheck": "npm run typecheck:common && npm run typecheck:metadata-utils && npm run typecheck:filter-parser && npm run typecheck:validation && npm run typecheck:client && npm run typecheck:server && npm run typecheck:certification && npm run typecheck:mcp",
+    "typecheck": "npm run typecheck:common && npm run typecheck:metadata-utils && npm run typecheck:report-utils && npm run typecheck:filter-parser && npm run typecheck:validation && npm run typecheck:client && npm run typecheck:server && npm run typecheck:certification && npm run typecheck:mcp",
     "typecheck:common": "cd reso-common && npx tsc --noEmit",
     "typecheck:metadata-utils": "cd reso-metadata-utils && npx tsc --noEmit",
     "typecheck:filter-parser": "cd odata-expression-parser && npx tsc --noEmit",
@@ -33,7 +34,7 @@
     "typecheck:server": "cd reso-reference-server && npx tsc --noEmit",
     "typecheck:certification": "cd reso-certification && npx tsc --noEmit",
     "typecheck:mcp": "cd reso-mcp-server && npx tsc --noEmit",
-    "test": "npm run test:common && npm run test:metadata-utils && npm run test:validation && npm run test:filter-parser && npm run test:client && npm run test:server && npm run test:certification && npm run test:mcp",
+    "test": "npm run test:common && npm run test:metadata-utils && npm run test:report-utils && npm run test:validation && npm run test:filter-parser && npm run test:client && npm run test:server && npm run test:certification && npm run test:mcp",
     "test:common": "cd reso-common && npx vitest run",
     "test:metadata-utils": "cd reso-metadata-utils && npx vitest run",
     "test:validation": "cd reso-validation && npx vitest run",
@@ -47,7 +48,9 @@
     "bench": "npm run bench:filter-parser && npm run bench:certification",
     "bench:filter-parser": "cd odata-expression-parser && npx vitest bench",
     "bench:certification": "cd reso-certification && npx vitest bench",
-    "leak:cue": "echo '' && echo 'LEAK CHECK (agent): scan the staged diff AND the commit message for vendor identity or credentials before committing. Operator guard: ~/.claude/hooks/leak-guard/engine.py --pack pack-credentials.json --pack pack-reso.json --mode diff|text' && echo ''"
+    "leak:cue": "echo '' && echo 'LEAK CHECK (agent): scan the staged diff AND the commit message for vendor identity or credentials before committing. Operator guard: ~/.claude/hooks/leak-guard/engine.py --pack pack-credentials.json --pack pack-reso.json --mode diff|text' && echo ''",
+    "test:report-utils": "cd reso-report-utils && npx vitest run",
+    "typecheck:report-utils": "cd reso-report-utils && npx tsc --noEmit"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.0",
