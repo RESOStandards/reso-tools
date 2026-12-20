@@ -531,6 +531,16 @@ export const createPostgresDal = (pool: pg.Pool): DataAccessLayer => {
     // $count — window function for total matching parent count
     const countCol = options?.$count ? `, COUNT(*) OVER() AS "__total_count"` : '';
 
+    // The $count total. The window column carries it on every row; when no row comes back (nothing matched, or $skip
+    // is past the end), a separate COUNT does. Used by both branches, so an $expand query counts the same way.
+    const totalCount = async (rows: ReadonlyArray<Record<string, unknown>>): Promise<number | undefined> => {
+      if (!options?.$count) return undefined;
+      if (rows.length > 0) return Number(rows[0].__total_count);
+      const countSql = ['SELECT COUNT(*) AS cnt', `FROM "${ctx.resource}" ${parentAlias}`, whereClause].filter(s => s.length > 0).join(' ');
+      const countResult = await pool.query(countSql, filterValues);
+      return Number(countResult.rows[0]?.cnt ?? 0);
+    };
+
     // ===== Branch: $expand present — use CTE to paginate parents first =====
     if (expandBindings.length > 0) {
       // CTE: paginate parent rows only (no JOINs)
@@ -616,10 +626,7 @@ export const createPostgresDal = (pool: pg.Pool): DataAccessLayer => {
       const result = await pool.query(sql, values);
       const rows = result.rows as Record<string, unknown>[];
 
-      let count: number | undefined;
-      if (options?.$count && rows.length > 0) {
-        count = Number(rows[0].__total_count);
-      }
+      const count = await totalCount(rows);
 
       let entities = groupRows(rows, parentAlias, ctx.keyField, ctx.fields, selectedFields, expandBindings);
 
@@ -650,15 +657,7 @@ export const createPostgresDal = (pool: pg.Pool): DataAccessLayer => {
     const result = await pool.query(sql, values);
     const rows = result.rows as Record<string, unknown>[];
 
-    let count: number | undefined;
-    if (options?.$count && rows.length > 0) {
-      count = Number(rows[0].__total_count);
-    } else if (options?.$count && rows.length === 0) {
-      // Window function returns nothing when LIMIT 0 — run a separate COUNT query
-      const countSql = ['SELECT COUNT(*) AS cnt', `FROM "${ctx.resource}" ${parentAlias}`, whereClause].filter(s => s.length > 0).join(' ');
-      const countResult = await pool.query(countSql, filterValues);
-      count = Number(countResult.rows[0]?.cnt ?? 0);
-    }
+    const count = await totalCount(rows);
 
     const entities = rows.map(row => {
       const parent = extractParentColumns(row, parentAlias, selectedFields);

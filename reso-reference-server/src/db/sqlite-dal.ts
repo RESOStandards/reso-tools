@@ -495,6 +495,16 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
 
     const countCol = options?.$count ? ', COUNT(*) OVER() AS "__total_count"' : '';
 
+    // The $count total. The window column carries it on every row; when no row comes back (nothing matched, or $skip
+    // is past the end), a separate COUNT does. Used by both branches, so an $expand query counts the same way.
+    const totalCount = (rows: ReadonlyArray<Record<string, unknown>>): number | undefined => {
+      if (!options?.$count) return undefined;
+      if (rows.length > 0) return Number(rows[0].__total_count);
+      const countSql = ['SELECT COUNT(*) AS cnt', `FROM "${ctx.resource}" ${parentAlias}`, whereClause].filter(s => s.length > 0).join(' ');
+      const countRow = db.prepare(countSql).get(...filterValues) as Record<string, unknown> | undefined;
+      return Number(countRow?.cnt ?? 0);
+    };
+
     if (expandBindings.length > 0) {
       const cteSql = [
         `SELECT ${parentSelectCols.join(', ')}${countCol}`,
@@ -562,10 +572,7 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
 
       const rows = db.prepare(sql).all(...values) as Record<string, unknown>[];
 
-      let count: number | undefined;
-      if (options?.$count && rows.length > 0) {
-        count = Number(rows[0].__total_count);
-      }
+      const count = totalCount(rows);
 
       let entities = groupRows(rows, parentAlias, ctx.keyField, ctx.fields, selectedFields, expandBindings);
 
@@ -592,14 +599,7 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
 
     const rows = db.prepare(sql).all(...values) as Record<string, unknown>[];
 
-    let count: number | undefined;
-    if (options?.$count && rows.length > 0) {
-      count = Number(rows[0].__total_count);
-    } else if (options?.$count && rows.length === 0) {
-      const countSql = ['SELECT COUNT(*) AS cnt', `FROM "${ctx.resource}" ${parentAlias}`, whereClause].filter(s => s.length > 0).join(' ');
-      const countRow = db.prepare(countSql).get(...filterValues) as Record<string, unknown> | undefined;
-      count = Number(countRow?.cnt ?? 0);
-    }
+    const count = totalCount(rows);
 
     const entities = rows.map(row => {
       const parent = extractParentColumns(row, parentAlias, selectedFields);
