@@ -87,7 +87,14 @@ const generateProperty = (field: ResoField, enumMode: EnumMode): string => {
 const generateNavigationProperty = (field: ResoField): string => {
   // Don't double-wrap Collection() — the type may already include it from the metadata report
   const type = field.type.startsWith('Collection(') ? field.type : field.isCollection ? `Collection(${field.type})` : field.type;
-  return `        <NavigationProperty Name="${escapeXml(field.fieldName)}" Type="${escapeXml(type)}"/>`;
+  const partner = field.partner ? ` Partner="${escapeXml(field.partner)}"` : '';
+  const opening = `        <NavigationProperty Name="${escapeXml(field.fieldName)}" Type="${escapeXml(type)}"${partner}`;
+  const constraints = field.referentialConstraints ?? [];
+  if (constraints.length === 0) return `${opening}/>`;
+  const children = constraints.map(
+    c => `          <ReferentialConstraint Property="${escapeXml(c.property)}" ReferencedProperty="${escapeXml(c.referencedProperty)}"/>`
+  );
+  return [`${opening}>`, ...children, '        </NavigationProperty>'].join('\n');
 };
 
 /** Generates an EDMX EntityType element for a resource. */

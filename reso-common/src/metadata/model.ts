@@ -39,7 +39,21 @@ export interface ResoField {
    * prefer this over the KEY_FIELD_MAP/convention fallback when it is present.
    */
   readonly isPrimaryKey?: boolean;
+  /** A navigation's partner on its target type (CSDL `Partner`). */
+  readonly partner?: string;
+  /**
+   * A navigation's foreign key (CSDL `ReferentialConstraint`): `property` is on this field's resource and
+   * `referencedProperty` on the target. Declared on the dependent side, as in `System.ProviderOrganization`
+   * (`ProviderUoi` → `OrganizationKey`); the principal side names it through `partner`.
+   */
+  readonly referentialConstraints?: ReadonlyArray<ResoReferentialConstraint>;
   readonly annotations: ReadonlyArray<ResoAnnotation>;
+}
+
+/** One property pair of a navigation's foreign key. */
+export interface ResoReferentialConstraint {
+  readonly property: string;
+  readonly referencedProperty: string;
 }
 
 /** A lookup value entry (one member of an enumeration). */

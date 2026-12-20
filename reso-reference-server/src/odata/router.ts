@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { DataAccessLayer, NavigationPropertyBinding, ResourceContext } from '../db/data-access.js';
 import { getFieldsForResource, getKeyFieldForResource } from '../metadata/loader.js';
-import type { ResoMetadata } from '../metadata/types.js';
+import type { ResoField, ResoMetadata } from '../metadata/types.js';
 import { collectionHandler, createHandler, deleteHandler, navigationPropertyHandler, readHandler, updateHandler } from './handlers.js';
 
 /**
@@ -19,6 +19,37 @@ import { collectionHandler, createHandler, deleteHandler, navigationPropertyHand
  * 3. parent-fk — parent has {NavPropName}Key referencing the target's key
  *    (to-one lookup, e.g. Property.BuyerAgentKey → Member.MemberKey)
  */
+/**
+ * The foreign key a navigation declares, when the engine can join on it.
+ *
+ * - To-one: a constraint on the navigation itself whose referenced property is the target's key, for example
+ *   `System.ProviderOrganization` with `ProviderUoi` → `OrganizationKey`. Joins parent.property = target key.
+ * - Collection: its partner on the target declares a constraint whose referenced property is the parent's key, for
+ *   example `Organization.Systems` with partner `ProviderOrganization`. Joins target.property = parent key.
+ *
+ * Any other shape returns undefined and the conventions apply.
+ */
+const declaredForeignKey = (
+  field: ResoField,
+  parentFields: ReadonlyArray<ResoField>,
+  parentKeyField: string | undefined,
+  targetFields: ReadonlyArray<ResoField>,
+  targetKeyField: string | undefined
+): NavigationPropertyBinding['foreignKey'] | undefined => {
+  if (!field.isCollection) {
+    const constraint = field.referentialConstraints?.find(
+      c => c.referencedProperty === targetKeyField && parentFields.some(f => f.fieldName === c.property)
+    );
+    return constraint ? { strategy: 'parent-fk', parentColumn: constraint.property } : undefined;
+  }
+  if (!field.partner) return undefined;
+  const partner = targetFields.find(f => f.fieldName === field.partner && f.isExpansion);
+  const constraint = partner?.referentialConstraints?.find(
+    c => c.referencedProperty === parentKeyField && targetFields.some(f => f.fieldName === c.property)
+  );
+  return constraint ? { strategy: 'direct', targetColumn: constraint.property } : undefined;
+};
+
 export const buildNavigationBindings = (
   resource: string,
   metadata: ResoMetadata,
@@ -42,7 +73,13 @@ export const buildNavigationBindings = (
 
     let foreignKey: NavigationPropertyBinding['foreignKey'];
 
-    if (field.isCollection && hasResourceRecordKey) {
+    // A declared foreign key (CSDL ReferentialConstraint) wins over the naming conventions below. A to-one navigation
+    // declares it itself; a collection names its partner on the target, which declares it.
+    const declared = declaredForeignKey(field, parentFields, parentKeyField, targetFields, targetKeyField);
+
+    if (declared) {
+      foreignKey = declared;
+    } else if (field.isCollection && hasResourceRecordKey) {
       // Polymorphic child (Media, HistoryTransactional, SocialMedia)
       foreignKey = { strategy: 'resource-record-key' };
     } else if (field.isCollection && parentKeyField && targetFields.some(f => f.fieldName === parentKeyField)) {

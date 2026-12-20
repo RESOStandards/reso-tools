@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getFieldsForResource, loadMetadata } from '../src/metadata/loader.js';
-import { TARGET_RESOURCES } from '../src/metadata/types.js';
+import { type ResoField, type ResoMetadata, TARGET_RESOURCES } from '../src/metadata/types.js';
 import { buildNavigationBindings } from '../src/odata/router.js';
 
 const metadataPath = resolve(import.meta.dirname, '../server-metadata.json');
@@ -274,5 +274,63 @@ describe('expansion field filtering', () => {
     for (const field of nonTargetExpansions) {
       expect(bindingNames.has(field.fieldName)).toBe(false);
     }
+  });
+});
+
+describe('declared foreign keys (ReferentialConstraint and Partner)', () => {
+  const field = (resourceName: string, fieldName: string, extra: Partial<ResoField> = {}): ResoField => ({
+    resourceName,
+    fieldName,
+    type: 'Edm.String',
+    annotations: [],
+    ...extra
+  });
+  // An organization's systems are joined on System.ProviderUoi, a name no convention can find.
+  const metadata: ResoMetadata = {
+    description: 'test',
+    version: '2.1',
+    generatedOn: '2026-12-20T00:00:00Z',
+    resources: [{ resourceName: 'Organization' }, { resourceName: 'System' }] as ResoMetadata['resources'],
+    fields: [
+      field('Organization', 'OrganizationKey', { isPrimaryKey: true }),
+      field('Organization', 'Systems', {
+        type: 'org.reso.metadata.System',
+        typeName: 'System',
+        isCollection: true,
+        isExpansion: true,
+        partner: 'ProviderOrganization'
+      }),
+      field('System', 'SystemKey', { isPrimaryKey: true }),
+      field('System', 'ProviderUoi'),
+      field('System', 'ProviderOrganization', {
+        type: 'org.reso.metadata.Organization',
+        typeName: 'Organization',
+        isExpansion: true,
+        partner: 'Systems',
+        referentialConstraints: [{ property: 'ProviderUoi', referencedProperty: 'OrganizationKey' }]
+      })
+    ],
+    lookups: []
+  };
+  const targets = ['Organization', 'System'];
+
+  it('joins a to-one navigation on the property its constraint names', () => {
+    const binding = buildNavigationBindings('System', metadata, targets).find(b => b.name === 'ProviderOrganization');
+    expect(binding?.foreignKey).toEqual({ strategy: 'parent-fk', parentColumn: 'ProviderUoi' });
+  });
+
+  it('joins a collection through its partner’s constraint', () => {
+    const binding = buildNavigationBindings('Organization', metadata, targets).find(b => b.name === 'Systems');
+    expect(binding?.foreignKey).toEqual({ strategy: 'direct', targetColumn: 'ProviderUoi' });
+    expect(binding?.isCollection).toBe(true);
+  });
+
+  it('skips the navigation when nothing declares or implies a join', () => {
+    const without: ResoMetadata = {
+      ...metadata,
+      fields: metadata.fields.map(f => (f.fieldName === 'ProviderOrganization' ? { ...f, referentialConstraints: undefined } : f))
+    };
+    expect(buildNavigationBindings('System', without, targets).find(b => b.name === 'ProviderOrganization')).toBeUndefined();
+    expect(buildNavigationBindings('Organization', without, targets).find(b => b.name === 'Systems')).toBeUndefined();
   });
 });

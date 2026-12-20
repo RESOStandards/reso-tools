@@ -70,3 +70,55 @@ describe('generateEdmx — string/Lookup-Resource representation', () => {
     expect(edmx).not.toContain('<EnumType');
   });
 });
+
+describe('generateEdmx — declared foreign keys', () => {
+  const withJoins: ResoMetadata = {
+    description: 'test',
+    version: '2.1',
+    generatedOn: '2026-12-20T00:00:00Z',
+    resources: [{ resourceName: 'Organization' }, { resourceName: 'System' }] as ResoMetadata['resources'],
+    fields: [
+      { resourceName: 'Organization', fieldName: 'OrganizationKey', type: 'Edm.String', isPrimaryKey: true, annotations: [] },
+      {
+        resourceName: 'Organization',
+        fieldName: 'Systems',
+        type: 'org.reso.metadata.System',
+        typeName: 'System',
+        isCollection: true,
+        isExpansion: true,
+        partner: 'ProviderOrganization',
+        annotations: []
+      },
+      { resourceName: 'System', fieldName: 'SystemKey', type: 'Edm.String', isPrimaryKey: true, annotations: [] },
+      { resourceName: 'System', fieldName: 'ProviderUoi', type: 'Edm.String', annotations: [] },
+      {
+        resourceName: 'System',
+        fieldName: 'ProviderOrganization',
+        type: 'org.reso.metadata.Organization',
+        typeName: 'Organization',
+        isExpansion: true,
+        partner: 'Systems',
+        referentialConstraints: [{ property: 'ProviderUoi', referencedProperty: 'OrganizationKey' }],
+        annotations: []
+      }
+    ],
+    lookups: []
+  };
+  const edmx = generateEdmx(withJoins, ['Organization', 'System'], 'string');
+
+  it('writes Partner on both sides', () => {
+    expect(edmx).toContain(
+      '<NavigationProperty Name="Systems" Type="Collection(org.reso.metadata.System)" Partner="ProviderOrganization"/>'
+    );
+  });
+
+  it('writes the constraint inside the dependent navigation', () => {
+    expect(edmx).toContain(
+      [
+        '<NavigationProperty Name="ProviderOrganization" Type="org.reso.metadata.Organization" Partner="Systems">',
+        '          <ReferentialConstraint Property="ProviderUoi" ReferencedProperty="OrganizationKey"/>',
+        '        </NavigationProperty>'
+      ].join('\n')
+    );
+  });
+});
