@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { convertMetadata } from '../src/convert/metadata.js';
 import { convertRun } from '../src/convert/run.js';
 import type { AvailabilityFile, FieldRecord, LookupRecord, ModelRecord, RcfDocument, RunManifest } from '../src/format/types.js';
 import { AVAILABILITY_REPORT, METADATA_REPORT, REPORT, RUN_PATH, runFiles } from './fixtures.js';
@@ -85,6 +86,22 @@ describe('the metadata files', () => {
       Type: 'org.reso.metadata.enums.StandardStatus',
       LookupName: 'org.reso.metadata.enums.StandardStatus'
     });
+  });
+
+  it('marks a flags enumeration as holding several values', () => {
+    expect(field('Property.Appliances')).toMatchObject({
+      Type: 'org.reso.metadata.enums.Appliances',
+      CollectionYN: true,
+      LookupName: 'org.reso.metadata.enums.Appliances'
+    });
+    expect(field('Property.StandardStatus')?.CollectionYN).toBe(false);
+  });
+
+  it('marks a flags enumeration from metadata-report.json when the XML cannot be read', () => {
+    const fallback = convertMetadata(undefined, METADATA_REPORT);
+    const appliances = fallback.files.fields.value.find(f => f.FieldKey === 'Property.Appliances');
+    expect(fallback.source).toBe('metadata-report.json');
+    expect(appliances?.CollectionYN).toBe(true);
   });
 
   it('marks every field of a compound key (RCP-42)', () => {

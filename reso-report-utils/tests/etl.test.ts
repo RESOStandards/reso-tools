@@ -23,15 +23,16 @@ describe('the report rollup', () => {
       StandardFieldCount: 5,
       ReferenceVersion: '2.1'
     });
-    // Property has 9 fields and navigations, Member 2, Media 3. Standard: Property's ListingKey, ListPrice,
+    // Property has 10 fields and navigations, Member 2, Media 3. Standard: Property's ListingKey, ListPrice,
     // StandardStatus and AreaSource, and Member's MemberFirstName.
-    expect(rollup.summary.LocalFieldCount).toBe(14 - 5);
+    expect(rollup.summary.LocalFieldCount).toBe(15 - 5);
   });
 
   it('counts a lookup value standard by its field, whatever the server named the lookup', () => {
-    // AreaSource:Appraiser and AreaSource:Plans match the reference; StandardStatus Active and Closed too; Coming Soon does not.
+    // AreaSource:Appraiser and AreaSource:Plans match the reference; StandardStatus Active and Closed too. Coming Soon
+    // does not, nor do the two values of the local Appliances field.
     expect(rollup.summary.StandardLookupCount).toBe(4);
-    expect(rollup.summary.LocalLookupCount).toBe(1);
+    expect(rollup.summary.LocalLookupCount).toBe(3);
   });
 
   it('counts IDX fields the server declares against the reference total', () => {

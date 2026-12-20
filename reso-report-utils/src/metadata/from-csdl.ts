@@ -104,9 +104,12 @@ const propertyToField = (
   modelKey: string,
   property: CsdlProperty,
   keyNames: ReadonlySet<string>,
-  enumNames: ReadonlyMap<string, string>
+  enumNames: ReadonlyMap<string, string>,
+  flagsEnumNames: ReadonlySet<string>
 ): FieldRecord => {
   const { type, isCollection } = unwrapCollection(property.type);
+  // A flags enumeration is multi-valued, like a collection (see CollectionYN).
+  const isFlags = flagsEnumNames.has(type) || flagsEnumNames.has(lastSegment(type));
   const enumLookupName = enumNames.get(type) ?? enumNames.get(lastSegment(type));
   const annotationLookupName = property.annotations?.[ANNOTATION_TERMS.lookupName];
   const lookupName = enumLookupName ?? annotationLookupName;
@@ -118,7 +121,7 @@ const propertyToField = (
     ResourceName: modelKey,
     FieldName: property.name,
     Type: type,
-    CollectionYN: isCollection,
+    CollectionYN: isCollection || isFlags,
     ExpandableYN: false,
     PrimaryKeyYN: keyNames.has(property.name),
     ...(property.nullable !== undefined ? { NullableYN: property.nullable } : {}),
@@ -208,6 +211,11 @@ export const metadataFromCsdl = (schema: CsdlSchema, lookupResourceRows: Readonl
     })
   );
 
+  // The enum types that declare IsFlags="true", by qualified and by bare name, as enumNames is keyed.
+  const flagsEnumNames: ReadonlySet<string> = new Set(
+    schema.enumTypes.filter(e => e.isFlags).flatMap(e => [qualify(e.namespace ?? schema.namespace, e.name), e.name])
+  );
+
   const entitySets = schema.entityContainer?.entitySets ?? [];
   const servedTypeNames = new Set(entitySets.map(es => lastSegment(es.entityType)));
   const entityTypeByName = new Map(schema.entityTypes.map(t => [t.name, t]));
@@ -250,7 +258,7 @@ export const metadataFromCsdl = (schema: CsdlSchema, lookupResourceRows: Readonl
     const resolved = resolveInheritance(type, structured, unresolvedBaseTypes);
     const keyNames = new Set(resolved.key);
     return [
-      ...resolved.properties.map(p => propertyToField(modelKey, p, keyNames, enumNames)),
+      ...resolved.properties.map(p => propertyToField(modelKey, p, keyNames, enumNames, flagsEnumNames)),
       ...resolved.navigationProperties.map(n => navigationToField(modelKey, n))
     ];
   });

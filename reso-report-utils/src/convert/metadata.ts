@@ -49,7 +49,8 @@ const fromLegacyReport = (report: LegacyMetadataReport): MetadataFiles => {
       ResourceName: f.resourceName,
       FieldName: f.fieldName,
       Type: f.type ?? 'Edm.String',
-      CollectionYN: f.isCollection ?? false,
+      // A flags enumeration is multi-valued, like a collection (see CollectionYN).
+      CollectionYN: (f.isCollection ?? false) || (f.isFlags ?? false),
       ExpandableYN: f.isExpansion ?? false,
       PrimaryKeyYN: f.isPrimaryKey ?? false,
       ...(f.nullable !== undefined ? { NullableYN: f.nullable } : {}),

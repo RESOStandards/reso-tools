@@ -18,6 +18,8 @@ export interface LegacyMetadataReportField {
   readonly precision?: number;
   readonly scale?: number;
   readonly isCollection?: boolean;
+  /** The field's EnumType declares IsFlags="true": several members combine into one value. */
+  readonly isFlags?: boolean;
   readonly isExpansion?: boolean;
   readonly isPrimaryKey?: boolean;
   readonly isEnumeration?: boolean;

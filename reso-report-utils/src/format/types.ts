@@ -41,6 +41,10 @@ export interface FieldRecord {
   readonly FieldName: string;
   /** The declared type with its namespace (RCP-42), without any `Collection()` wrapper. */
   readonly Type: string;
+  /**
+   * The field holds several values: a `Collection()` type, or an EnumType that declares `IsFlags="true"`. The served form
+   * stays in metadata.xml.
+   */
   readonly CollectionYN: boolean;
   readonly ExpandableYN: boolean;
   /** True on each field of the model's key; a compound key has several (RCP-42). */

@@ -14,6 +14,7 @@ export const METADATA_XML = `<?xml version="1.0" encoding="UTF-8"?>
           <Annotation Term="Core.Description" String="Where the area came from."/>
         </Property>
         <Property Name="LocalThing" Type="Edm.String"/>
+        <Property Name="Appliances" Type="org.reso.metadata.enums.Appliances"/>
         <Property Name="Location" Type="org.reso.metadata.Geo"/>
         <NavigationProperty Name="ListAgent" Type="org.reso.metadata.Member"/>
         <NavigationProperty Name="BuyerAgent" Type="org.reso.metadata.Member"/>
@@ -44,6 +45,10 @@ export const METADATA_XML = `<?xml version="1.0" encoding="UTF-8"?>
         <Member Name="Active"><Annotation Term="RESO.OData.Metadata.StandardName" String="Active"/></Member>
         <Member Name="Closed"><Annotation Term="RESO.OData.Metadata.StandardName" String="Closed"/></Member>
       </EnumType>
+      <EnumType Name="Appliances" IsFlags="true">
+        <Member Name="Dishwasher" Value="1"/>
+        <Member Name="Oven" Value="2"/>
+      </EnumType>
     </Schema>
   </edmx:DataServices>
 </edmx:Edmx>`;
@@ -72,7 +77,14 @@ export const METADATA_REPORT = {
     { resourceName: 'Property', fieldName: 'ListPrice', type: 'Edm.Decimal' },
     { resourceName: 'Property', fieldName: 'StandardStatus', type: 'org.reso.metadata.enums.StandardStatus' },
     { resourceName: 'Property', fieldName: 'AreaSource', type: 'AreaSource', isEnumeration: true },
-    { resourceName: 'Property', fieldName: 'LocalThing', type: 'Edm.String' }
+    { resourceName: 'Property', fieldName: 'LocalThing', type: 'Edm.String' },
+    {
+      resourceName: 'Property',
+      fieldName: 'Appliances',
+      type: 'org.reso.metadata.enums.Appliances',
+      isEnumeration: true,
+      isFlags: true
+    }
   ],
   lookups: [
     { lookupName: 'org.reso.metadata.enums.StandardStatus', lookupValue: 'Active', type: 'Edm.Int32' },
@@ -82,7 +94,9 @@ export const METADATA_REPORT = {
     { lookupName: 'org.reso.metadata.enums.StandardStatus', lookupValue: 'Coming Soon', type: 'Edm.String' },
     lookupRow('AreaSource', 'Appraiser'),
     lookupRow('AreaSource', 'Plans'),
-    lookupRow('AreaSource', 'Plans', false)
+    lookupRow('AreaSource', 'Plans', false),
+    { lookupName: 'org.reso.metadata.enums.Appliances', lookupValue: 'Dishwasher', type: 'Edm.Int64' },
+    { lookupName: 'org.reso.metadata.enums.Appliances', lookupValue: 'Oven', type: 'Edm.Int64' }
   ]
 };
 
