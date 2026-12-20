@@ -124,7 +124,8 @@ export const REPORT = { description: 'Data Dictionary', version: '2.1', generate
 /** A reference with Property.StandardStatus (IDX), Property.ListPrice (IDX), Property.AreaSource and Property.ListingKey. */
 export const LEGACY_REFERENCE = {
   version: '2.1',
-  resources: [{ resourceName: 'Property' }, { resourceName: 'Member' }],
+  // reso-common's dd-{version}.json lists resources as names, not objects.
+  resources: ['Property', 'Member'],
   fields: [
     { resourceName: 'Property', fieldName: 'ListingKey', type: 'Edm.String' },
     { resourceName: 'Property', fieldName: 'ListPrice', type: 'Edm.Decimal', payloads: 'IDX' },

@@ -37,7 +37,8 @@ export interface LegacyReferenceLookup {
 
 export interface LegacyReference {
   readonly version: string;
-  readonly resources?: ReadonlyArray<{ readonly resourceName: string }>;
+  /** Resource names. reso-common's files list them as strings; an object with `resourceName` is accepted too. */
+  readonly resources?: ReadonlyArray<string | { readonly resourceName: string }>;
   readonly fields?: ReadonlyArray<LegacyReferenceField>;
   readonly lookups?: ReadonlyArray<LegacyReferenceLookup>;
 }
@@ -57,12 +58,15 @@ const splitList = (value: string | undefined): ReadonlyArray<string> =>
 
 const unwrap = (type: string): string => /^Collection\((.+)\)$/.exec(type)?.[1] ?? type;
 
+const resourceNameOf = (resource: string | { readonly resourceName: string }): string =>
+  typeof resource === 'string' ? resource : resource.resourceName;
+
 export const referenceFromLegacy = (legacy: LegacyReference): Reference => {
-  const models: ReadonlyArray<ModelRecord> = (legacy.resources ?? []).map(r => ({
-    ModelKey: r.resourceName,
-    ModelName: r.resourceName,
+  const models: ReadonlyArray<ModelRecord> = [...new Set((legacy.resources ?? []).map(resourceNameOf))].map(name => ({
+    ModelKey: name,
+    ModelName: name,
     ModelType: MODEL_TYPES.resource,
-    TypeName: `org.reso.metadata.${r.resourceName}`
+    TypeName: `org.reso.metadata.${name}`
   }));
   const fields: ReadonlyArray<FieldRecord> = (legacy.fields ?? []).map(f => {
     const payloads = splitList(f.payloads);

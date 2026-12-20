@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { convertRun } from '../src/convert/run.js';
+import { classify } from '../src/etl/classify.js';
 import { MINIMUM_COHORT, distribution, rollupMarket } from '../src/etl/market-rollup.js';
 import { rollupReport } from '../src/etl/report-rollup.js';
 import type { AvailabilityFile, MetadataFiles, RunManifest } from '../src/format/types.js';
@@ -80,5 +82,33 @@ describe('the market rollup', () => {
     expect(market.Summary).toEqual({});
     expect(market.Values).toEqual([]);
     expect(market.Fields.every(f => f.Availability === undefined)).toBe(true);
+  });
+});
+
+describe('the shipped Data Dictionary references', () => {
+  // Read the real files, not a fixture: a fixture written from an assumption about the file's shape passed while
+  // every resource classified as local (2026-12-20).
+  const shipped = (version: string): LegacyReference =>
+    JSON.parse(
+      readFileSync(new URL(`../../reso-common/reference-metadata/dd-${version}.json`, import.meta.url), 'utf8')
+    ) as LegacyReference;
+
+  it.each(['1.7', '2.0', '2.1'])('classifies DD %s resources and IDX fields as standard', version => {
+    const reference = referenceFromLegacy(shipped(version));
+    const run: MetadataFiles = {
+      models: {
+        '@reso.context': 'x',
+        value: [{ ModelKey: 'Property', ModelName: 'Property', ModelType: 'Resource', TypeName: 'x.Property' }]
+      },
+      fields: reference.fields,
+      lookups: { '@reso.context': 'x', value: [] }
+    };
+    const c = classify(run, reference);
+    expect(reference.models.value.length).toBeGreaterThan(10);
+    expect(reference.models.value.every(m => typeof m.ModelKey === 'string' && m.ModelKey.length > 0)).toBe(true);
+    expect(c.isStandardModel('Property')).toBe(true);
+    expect(c.isStandardField('Property.ListPrice')).toBe(true);
+    expect(c.isIdxField('Property.ListPrice')).toBe(true);
+    expect(c.idxFieldTotal).toBeGreaterThan(100);
   });
 });
