@@ -2,7 +2,17 @@
 
 ---
 
-## Unreleased
+## Certification 0.14.0, reso-common 0.4.2 and Reference Server 0.10.0 – 2026-12-21
+
+`reso-certification 0.14.0` · `reso-common 0.4.2` · `reso-reference-server 0.10.0`
+
+The certification engine signs you in from the command line and takes questions for RESO's Assistant in a shell. Two
+of its changes can alter a certification result, and both are described under "What changes for a server" below:
+Add/Edit holds each step to the response that carries it, and the EntityEvent record check asks by key for each
+sampled record the query did not return. In RESO's comparison of 0.13.1 and 0.14.0 on the reference server and on
+mock servers, every run whose end result changed went from failing to passing, and none went from passing to
+failing. reso-common keeps each suggested target when two share a value. The reference server adds a draft
+implementation of EntityEvent Subscriptions and Filtering (RCP-49), off by default.
 
 ### Sign in from the command line and ask the Assistant
 
@@ -22,17 +32,142 @@
 - **`ask` and `shell` find the Assistant at its own address**, `https://assistant.reso.org/api`, with nothing to set.
   `--origin` or `RESO_ASSISTANT_ORIGIN` still points them elsewhere, such as a local Assistant.
 
+### Add/Edit: each step is held to the response that carries it
+
+The adopted RCP-10 conditions its steps on the response code. The engine applied them to every answer, which failed
+servers the specification allows.
+
+- **Create with `return=representation`:** `Preference-Applied: return=representation` is checked only on the 201
+  that returns the representation. Before, a 204 had to carry it.
+- **Create with `return=minimal`:** `Preference-Applied: return=minimal` is checked only when the header is sent on a
+  204. Before, it was required on every answer, including a 201 from a server that returned the representation.
+- **Update:** Location and, for `return=representation`, `Preference-Applied` are checked only on a 200. Before, they
+  were required on every answer.
+- **Any 204:** `OData-EntityId`, the OData 4.0 name of the header, is accepted when the response's `OData-Version` is
+  4.0. Before, it was refused.
+- **The follow-up GET after an update** goes to the URL the PATCH was made to. Before, it went to the Location header
+  and was skipped when there was none, so an update answered without Location was never followed up. On that newly
+  checked path a mismatch is a warning, not a failure: a server that passed under the earlier tests does not fail on
+  retest. Where the update carries Location, the follow-up GET also goes to the URL of the PATCH, not to Location, and
+  a mismatch still fails. A server whose Location differs from that URL was not measured.
+- **What changes for a server:** a run that failed only for the reasons above now passes. On mock servers that answer
+  in each of these ways, seven runs went from failing to passing and none went from passing to failing. One of the
+  seven passes with two warnings: its updates were answered 204 without Location, and the follow-up GET returned the
+  earlier value. A server that answers every step in the earlier way gets the same result as before: on the
+  reference server the run passes in both versions, and three Location checks on the 204 update are now one skipped
+  check.
+- **Where the warnings are:** in `report-detailed.json`, as assertions with the status `warn` and the reason in their
+  description, as in 0.13.1. The console summary and `report.json` do not list them, so a run can pass with warnings
+  that only `report-detailed.json` shows.
+
+### EntityEvent: each record missing from the query is checked by its key
+
+The EntityEvent specification (RCP-27) asks, for each record in a sample of events, that the record is returned or
+that an HTTP 404 says it is no longer available. The record check, the `data-validation` scenario, made one query for
+several records and counted every key missing from its first page as not found. It never asked by key, so it could
+not tell a record on a later page from one that is no longer available or from a server error, and it read a query
+that answered anything other than 200 as every record being gone.
+
+- **The query for several records comes first, as before:** for each resource, `in` queries of up to `batchSize`
+  sampled keys each, a single page each. A record missing from them is never a failure. `@odata.nextLink` is not
+  followed.
+- **Each missing key is then asked for by itself,** `GET /Resource('key')`. An HTTP 200 with the record or an HTTP 404
+  is a valid sample. A record returned by key is validated like one from the query, and a validation failure in it is
+  a warning, since earlier versions never validated such a record. A failure in a record from the query still fails.
+- **Any other answer by key** (another status, a timeout or a network error) is a warning that names the key and the
+  status. It does not fail the check.
+- **A query that does not answer 200, or gets no answer,** is a warning, and each of its keys is asked for by key.
+  Before, a query that got no answer stopped the EntityEvent run with an error.
+- **No valid sample fails the check.** When no sampled record is returned or answers 404, from the query or by key,
+  the scenario fails with "Sampled records give a valid sample". This includes a run with no events and a run whose
+  events all name resources that are not in the metadata.
+- **Report fields:** `notFoundKeys` and `notFoundCount` hold the keys that answered 404 by key, not every key missing
+  from the first page. `eventsValidated` counts every record the queries returned and every record returned by key.
+  The report's shape is unchanged.
+- **What changes for a server:** a server whose query for several records answers an error, such as HTTP 500 or 400,
+  but which answers at least one sampled record by its key now passes where it failed before. Three such runs on a mock server went
+  from failing with "No events were validated" to passing: the records are validated by key and the failed query is
+  a warning. No run measured went from passing to failing. The runs that now fail the scenario for having no valid
+  sample already ended as failing runs in 0.13.1, which fails a run that validated no records. One case that was not
+  measured can change from passing to failing: a server whose query returns only records that were not asked for,
+  while every sampled key answers an error by key.
+- **Run time:** a request by key that answers HTTP 5xx or gets no answer is retried, so the check takes longer
+  on a server that answers many keys that way.
+- **Where the warnings are:** in `report-detailed.json`, as assertions with the status `warn`, as in 0.13.1. The
+  console summary and `report.json` do not list them.
+
 ### Variations: a warning when a met suggestion's related element is missing
 
 - Some suggested mappings name a related element as well as the suggested one, such as `PropertySubType = Farm`
   together with `PropertyType = Land`. A suggestion is met by its suggested element, as before.
-- When the related element of a met suggestion is not declared in the metadata, a variations report now lists it
-  under `warnings`, naming the related resource, field and value. `find-variations` and `rcf` print each one.
-- **A Data Dictionary run** says how many there are in the summary of its variations step and, when it writes
-  `variations-report.json`, lists them there under `warnings`.
+- When the related element of a met suggestion is not declared in the metadata, a variations report can list it under
+  `warnings`, naming the related resource, field and value.
+- **The warnings come from the Variations Service, which does not list them yet.** A Data Dictionary run,
+  `find-variations` and `rcf` take their variations report from the service, so each shows these warnings only once
+  the service lists them. With 0.14.0 and the service as it is today, no warning appears.
+- **Once the service lists them,** `find-variations` and `rcf` print each one, and a Data Dictionary run says how many
+  there are in the summary of its variations step and, when it writes `variations-report.json`, lists them there
+  under `warnings`.
 - **A warning is never a variation and never changes a result.** Related elements are not part of the certification
   testing rules. `warnings` is a new field beside `variations`, present only when there is one, and every other
   field of the report is as it was.
+
+### reso-common keeps each suggested target when two share a value
+
+- When a variations item is raised, its report lists the suggestions that would clear it. `prepareResults`, which
+  groups them, treated two suggestions as one whenever their values matched, even when they named a different field
+  or resource. `InteriorFeatures` "Game Room" listed `PropertyRooms.RoomType` "Game Room" and left out
+  `Property.RoomType` "Game Room"; `PropertySubType` "Recreation" listed `CurrentUse` "Recreational" and left out
+  `PossibleUse` "Recreational".
+- A repeat is now the same mapping: the same resource, field and value, related to the same element. Exact repeats
+  still collapse to one.
+- **Whether an item is raised does not change.** That is decided before the suggestions are grouped. Only the
+  suggestions a raised item lists change.
+- **Hosted variations reports are unchanged by this release.** They list both targets only when the Variations
+  Service moves to reso-common 0.4.2. The certification engine's own matcher groups suggestions with its own copy of
+  this step, which 0.14.0 does not change.
+
+### The reference server adds EntityEvent Subscriptions and Filtering (RCP-49), off by default
+
+A draft implementation of the EntityEvent Subscriptions and Filtering proposal. The proposal is not ratified.
+`ENTITY_EVENT_SUBSCRIPTIONS=true` together with `ENTITY_EVENT=true` turns it on, and without that setting nothing
+changes. The settings are in the [reference server README](reso-reference-server/README.md).
+
+- **`EventTypes` in the EntityEvent Resource:** a string collection with the `EntityEventTypes` lookup, and `$filter`
+  on it with `any`. In this phase the server assigns one type, Canceled. A host that embeds the server can name its
+  own local event types.
+- **The EntityEventSubscription Resource:** create, read, update and delete with the Add/Edit responses. `ActiveYN`
+  starts and stops a subscription. A subscription is visible only to the client whose token created it and to the
+  server's admin token. To any other client it is a 404.
+- **ETags and `If-Match`:** a `PATCH` or `DELETE` whose `If-Match` names an earlier version is answered 412.
+- **Pull:** `GET /EntityEventSubscription('key')/EntityEvents` returns the events after the subscription's position
+  that match its filter. Reading does not move the position.
+- **Push:** signed `POST` requests to the `CallbackUrl`, in order, one message at a time, signed with HMAC-SHA256 as
+  the Standard Webhooks specification defines. No `Authorization` header is sent. The endpoint has to answer a signed
+  challenge before a subscription starts and again after its `CallbackUrl` changes.
+- **Callback addresses:** `https` only and globally reachable only, checked when the subscription is saved and on the
+  address connected to at every delivery. Redirects are not followed.
+- **Retries:** backoff, `Retry-After` honored and a stop on `410 Gone` or when the attempts are used up, with a
+  dead-letter queue. The position stays where delivery last succeeded.
+- **Signing secrets** are stored encrypted with AES-256-GCM. Without a key the server accepts no subscription with a
+  `CallbackUrl`; pull still works.
+- **Authorization is required.** The server refuses to start with subscriptions on unless `AUTH_REQUIRED=true`.
+  `SUBSCRIPTION_DEVELOPMENT=true` lets a development or test server run without it and is refused on a production
+  instance.
+- **Two queues:** in memory for development and tests, and Amazon SQS FIFO for a deployment, with a local
+  SQS-compatible container in the `subscriptions` profile of `docker-compose.yml`.
+- **New dependency:** `@aws-sdk/client-sqs`, pinned to 3.1170.0 and loaded only when `SUBSCRIPTION_QUEUE=sqs`.
+- **Not in this phase:** the server does not assign Delete Compliance or Delete Fraud. One server process delivers.
+  The tests run on SQLite, and MongoDB was not run.
+- **The guide's EntityEvent query** filters and sorts on `EntityEventSequence`. It named `Sequence`, a field the
+  resource does not have, so the example failed.
+
+### Tests
+
+4,012 across the repository, with 6 more that run only against a local queue container: 2,562 in reso-certification,
+623 in reso-reference-server and 43 in reso-common.
+
+---
 
 ## MCP Server 0.8.0 – 2026-11-19
 

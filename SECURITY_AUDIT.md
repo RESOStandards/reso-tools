@@ -4,6 +4,79 @@ Findings are prepended newest-first. Close the linked GitHub issue when each fin
 
 ---
 
+## Certification 0.14.0, reso-common 0.4.2 and Reference Server 0.10.0 Security Notes – 2026-12-21
+
+Pre-publish review of `@reso-standards/reso-certification` 0.14.0, `@reso-standards/reso-common` 0.4.2 and
+`@reso-standards/reso-reference-server` 0.10.0, covering every change since 0.13.1, 0.4.1 and 0.9.0: `reso-cert shell`
+and its sign-in, answers drawn for the terminal, the Add/Edit and EntityEvent check changes, the variations warnings,
+the suggestion grouping in reso-common and EntityEvent Subscriptions in the reference server.
+
+### Noted Risks (Pending)
+
+- **The shell's sign-in requests follow a redirect.** The requests that exchange the emailed code, renew the access
+  token and revoke the sign-in are sent with fetch's default, which follows a redirect. The renewal and the
+  revocation carry the refresh token in the body, and a 307 or 308 keeps the method and the body. They go to the Cert
+  API's address, `https://cert-api.reso.org` unless another is given. `ask` and the token exchange refuse a redirect;
+  these requests do not yet.
+- **Control characters in an answer reach the terminal.** `shell` and `ask` draw the Assistant's Markdown for the
+  terminal and pass every other character through, so an escape sequence in an answer is written to the terminal as
+  it is. Piped output is the same text.
+- **Dependency advisories.** `npm audit --omit=dev` on the repository's lockfile reports `fast-xml-parser` 5.12.0
+  ([GHSA-7cfw-w2rf-f3jc](https://github.com/advisories/GHSA-7cfw-w2rf-f3jc), moderate) in reso-certification and
+  reso-metadata-utils, `semver` 7.8.5 ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6),
+  moderate) through `conf` in reso-certification, and `mongodb` 6.21.0
+  ([GHSA-qmhq-mh7j-xr7c](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c),
+  [GHSA-77w5-j825-v4qm](https://github.com/advisories/GHSA-77w5-j825-v4qm) and
+  [GHSA-c5cf-gf4q-92vj](https://github.com/advisories/GHSA-c5cf-gf4q-92vj), critical) in the reference server, which
+  uses it only with `DB_BACKEND=mongodb`. The packages' ranges for `fast-xml-parser` and `semver` admit versions
+  outside the advisories, so a new install takes them. The `mongodb` advisories cover every 6.x release, and the
+  reference server's range is `^6.12.0`. None of these dependencies changed in this release.
+
+### Checked and Clean
+
+- **The sign-in is kept in memory only.** The tokens a verified code returns are held in one closure, are not written
+  to disk and are not printed. The access token leaves it only inside the `Authorization` value of a request. Ending
+  the shell revokes the refresh token at the Cert API.
+- **Where a question goes:** to the Assistant's address, as in 0.13.1, and a redirect is refused there.
+- **Add/Edit follow-up:** the GET after an update goes to the URL the engine itself built for the PATCH. Before, it
+  was built from the server's Location header.
+- **EntityEvent requests by key:** each goes to the server under test, at a URL built from the resource name and the
+  key by the same builder the other requests use. A key from an event is never used as an address.
+- **Variations warnings:** read from the service's report and printed or written to the run's own
+  `variations-report.json`. Nothing in a warning is evaluated or used to build a path or a request.
+- **reso-common:** the change compares fields of suggestions already in memory. No input, output or dependency
+  changed, and the package has no runtime dependencies.
+- **Subscriptions are off by default,** and the reference server refuses to start with them on unless authorization
+  is required. The development setting that lifts this is refused on a production instance, and a test-only callback
+  origin has to be a loopback address.
+- **Where the reference server sends events:** only to an `https` URL without credentials in it whose host is, or
+  resolves only to, globally reachable addresses. The check runs when a subscription is saved and again at every
+  delivery, and the connection is made to the address that was checked. Loopback, private, link-local (the cloud
+  metadata address among them), unique-local, multicast and reserved addresses are refused, in IPv4, IPv6 and
+  IPv4-mapped IPv6. Redirects are not followed.
+- **What a delivery carries:** the events and a signature (HMAC-SHA256 over the message id, the timestamp and the
+  body). No `Authorization` header is sent.
+- **Signing secrets at rest:** generated from 32 random bytes and stored encrypted with AES-256-GCM, with a new nonce
+  for each one and the id of the key that encrypted it. Without a key the server accepts no subscription with a
+  `CallbackUrl`.
+- **Who sees a subscription:** the client whose token created it. To any other client it is a 404.
+- **The new dependency:** `@aws-sdk/client-sqs` is pinned to 3.1170.0 and imported only when `SUBSCRIPTION_QUEUE=sqs`.
+  `npm audit` reports nothing for it or for the packages it brings in.
+- **Package contents:** `npm pack --dry-run` lists 630 files for reso-certification (602 in 0.13.1: the compiled
+  shell, sign-in, terminal drawing, progress line and variations warnings are new), 38 for reso-common (38 in 0.4.1)
+  and 260 for the reference server (204 in 0.9.0: the compiled `subscriptions` modules are new). Each carries only
+  its `files` allowlist: `dist`, the README, the license and, for the engine and the server, their allowlisted schema,
+  metadata, seed data and public files. No tests, fixtures, environment files or credentials.
+
+### Method
+
+Review of the changes since 0.13.1, 0.4.1 and 0.9.0 against the built packages: `npm audit --omit=dev`,
+`npm pack --dry-run` with a scan of the listed files and of the built files for keys and tokens, the full test suite
+(4,012 tests across 8 packages, 2,562 in reso-certification, 623 in the reference server and 43 in reso-common) and a
+reading of the sign-in, of each new outbound request and of the callback address check.
+
+---
+
 ## Certification 0.13.1 Security Notes – 2026-11-15
 
 Pre-publish review of `@reso-standards/reso-certification` 0.13.1, covering every change since 0.13.0: Web API Core
