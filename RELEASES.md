@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### See what a cloud run stored, passed or not
+
+- **`reso-cert cloud files <request> <recipient>`** lists the files a cloud run stored for one recipient: its reports,
+  the server's metadata as XML, the RESO metadata report and any schema validation errors. A failed run publishes no
+  report, so until now its detail could not be seen. `--get <file>` and `--all` save them, and a file already on disk
+  is never overwritten.
+- The run's provider, its recipient and RESO staff may read a run's files. The SDK has the same calls for apps:
+  `listCloudRunFiles`, `linkCloudRunFile`, `fetchCloudRunFile` and `saveCloudRunFile`.
+- It needs the matching routes on RESO's service. Until they are live, the command stops with the service's not-found answer.
+
 ### Sign in from the command line and ask the Assistant
 
 - **`reso-cert shell`** signs you in with the code emailed to you, the way you sign in to certification.reso.org, then
