@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { convertMetadata } from '../src/convert/metadata.js';
 import { convertRun } from '../src/convert/run.js';
 import type { AvailabilityFile, FieldRecord, LookupRecord, ModelRecord, RcfDocument, RunManifest } from '../src/format/types.js';
-import { AVAILABILITY_REPORT, METADATA_REPORT, REPORT, RUN_PATH, runFiles } from './fixtures.js';
+import { AVAILABILITY_REPORT, METADATA_REPORT, METADATA_XML, REPORT, RUN_PATH, runFiles } from './fixtures.js';
 
 const parse = <T>(files: ReadonlyMap<string, string>, name: string): T => {
   const text = files.get(name);
@@ -102,6 +102,16 @@ describe('the metadata files', () => {
     const appliances = fallback.files.fields.value.find(f => f.FieldKey === 'Property.Appliances');
     expect(fallback.source).toBe('metadata-report.json');
     expect(appliances?.CollectionYN).toBe(true);
+  });
+
+  it('marks a string enumeration that holds several values, the form DD 3.0 keeps', () => {
+    const xml = METADATA_XML.replace(
+      '<Property Name="AreaSource" Type="Edm.String" MaxLength="50">',
+      '<Property Name="AreaSource" Type="Collection(Edm.String)" MaxLength="50">'
+    );
+    expect(xml).not.toBe(METADATA_XML);
+    const areaSource = convertMetadata(xml, METADATA_REPORT).files.fields.value.find(f => f.FieldKey === 'Property.AreaSource');
+    expect(areaSource).toMatchObject({ Type: 'Edm.String', LookupName: 'AreaSource', CollectionYN: true, ExpandableYN: false });
   });
 
   it('marks every field of a compound key (RCP-42)', () => {
