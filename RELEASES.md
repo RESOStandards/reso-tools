@@ -12,6 +12,11 @@
 - Anyone who can sign in to the certification site can sign in. Asking is for the people the desktop app admits: the
   shell checks before each question and, when questions are not available, says why and sends nothing.
 - The sign-in is held in memory only and is revoked when the shell ends: `/exit`, Ctrl-D or Ctrl-C.
+- **Every `reso-cert` command runs in the shell**, signed in as you, in place of a downloaded `credentials.env`:
+  type `cloud status` or `restore --help` at the prompt. Each command runs exactly as it does outside the shell, as
+  its own process. The Cert API commands use your session, RESO Services commands use a token the Cert API grants on
+  it, and no token is put in the environment, the arguments or a file. A line ending in `?` is always a question, and
+  `/ask` asks one that starts with a command name. Ctrl-C stops a running command and leaves you in the shell.
 - **Answers are drawn for the terminal**, in `shell` and `ask` alike: tables as aligned columns, lists bulleted, links
   with their addresses and paragraphs wrapped to the window, with bold and italics in a terminal and plain text when
   piped or with `NO_COLOR`. `reso-cert ask --markdown` prints the Markdown as the Assistant wrote it.

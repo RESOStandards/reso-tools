@@ -666,8 +666,8 @@ reso-cert ask --json "What is the format of the variations report?"
 ### `shell`
 
 Sign in with the code emailed to you, then ask RESO's Assistant questions, with follow-ups read in the context of the
-answers before them. No credentials file is needed: you sign in as yourself, the way you sign in to the certification
-site.
+answers before them, and run any `reso-cert` command as yourself. No credentials file is needed: you sign in as
+yourself, the way you sign in to the certification site, and that sign-in is the credential for every command.
 
 ```bash
 reso-cert shell
@@ -680,9 +680,10 @@ If you@example.com can sign in to certification.reso.org, a code is on its way t
 Code: 123456
 Signed in as you@example.com.
 Questions to the Assistant are available.
-Type a question, or /help. /exit signs out.
+Type a question or a reso-cert command, or /help. /exit signs out.
 reso> What changed in Data Dictionary 2.1?
 reso> Which of those are on the Property resource?
+reso> cloud status
 reso> /exit
 Signed out.
 ```
@@ -696,6 +697,8 @@ Signed out.
 | In the shell | Does |
 |---|---|
 | a question | Asks the Assistant, with the last few answered questions so a follow-up is understood |
+| a `reso-cert` command | Runs it as the CLI runs it, signed in as you: `cloud status`, `restore --help`, `reso-cert find-variations …`. A line ending in `?` is always a question |
+| `/ask <question>` | Asks a question that starts with a command name, such as `/ask metadata for lookups` |
 | `/new` | Starts a new conversation |
 | `/trail on`, `/trail off` | Asks for the trail, or for none, on the questions that follow, as `ask --trail` does; `/trail` alone says which |
 | `/whoami` | Who is signed in, and whether questions are available |
@@ -706,7 +709,17 @@ Signed out.
   admits. Before each question the shell asks the Cert API whether questions are available to you, and when they are
   not, it says why in the Cert API's words and sends nothing.
 - **The sign-in lives in memory only.** It is never written to disk and never printed, and it is revoked at the Cert
-  API when the shell ends, however it ends. Ctrl-C stops a question under way and signs out.
+  API when the shell ends, however it ends. At the prompt, Ctrl-C stops a question under way and signs out.
+- **Commands run exactly as the CLI runs them**, each as its own process, with the same options, output and exit codes;
+  the shell says an exit code other than 0. Your sign-in is their only RESO credential: a `credentials.env`,
+  `CERT_API_TOKEN` and the `CERT_AUTH_API_*` set are not read, the Cert API commands use your session and RESO Services
+  commands a token granted on it, and none of these tokens is put in the environment, the arguments or a file.
+  `RESO_SERVICES_URL` defaults to `https://services.reso.org`. A command's `--url` must name the Cert API you signed in
+  at, since your sign-in is sent nowhere else.
+- **While a command runs** it has the terminal: Ctrl-C stops the command and leaves you in the shell. A command reads no
+  input there, so give a file where it would read standard input (`schema validate payload.json`, not `-`).
+- **A run against your own server** still needs that server's credentials, in `--config` or the options, as outside the
+  shell: they are yours, not RESO's.
 - **Answers** go to stdout, drawn for the terminal as `ask` draws them. Prompts, progress and notices go to stderr.
 - **Exit codes:** 0 signed out and left; 1 the sign-in was not completed (no address, no code, or three codes that did
   not work); 2 anything else.

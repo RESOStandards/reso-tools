@@ -677,8 +677,12 @@ The shell asks for the address you sign in to certification.reso.org with, then 
 one after another, so a follow-up such as "and on the Property resource?" is understood. Anyone who can sign in to the
 certification site can sign in here; asking is for the people the desktop app admits, and the shell says so before
 sending anything if you are not one of them. The sign-in is held in memory only and is revoked when you leave with
-`/exit`, Ctrl-D or Ctrl-C. See [`shell`](https://tools.reso.org/packages/reso-certification/cli/#shell) in the CLI
-reference.
+`/exit`, Ctrl-D or Ctrl-C.
+
+The shell also runs every `reso-cert` command as you, so no `credentials.env` is needed for them: type `cloud status`,
+`find-variations --help` or any other command at the prompt and it runs exactly as it does outside the shell, with
+your sign-in as its credential. A line ending in `?` is always a question. See
+[`shell`](https://tools.reso.org/packages/reso-certification/cli/#shell) in the CLI reference.
 
 ## Comparing a Run with the One Before
 

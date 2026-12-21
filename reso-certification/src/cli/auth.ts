@@ -8,6 +8,7 @@ import { authConfigFromEnv } from '@reso-standards/reso-client';
 import type { AuthConfig } from '../test-runner/types.js';
 import { type EnvFileLoad, firstExisting, loadEnvFile } from './env-file.js';
 import { maskSecrets, registerSecret } from './secrets.js';
+import { requestShellToken, signedInShellOrigin } from './signed-in-shell.js';
 
 /** CLI option flags related to authentication. */
 export interface CliAuthFlags {
@@ -112,6 +113,8 @@ const originOf = (url: string): string => {
  * token (variations service, future provider-services endpoints, etc.).
  */
 export const mintOAuth2ClientCredentialsToken = async (): Promise<string | undefined> => {
+  // Started by the signed-in shell: the person who signed in is the credential, and the file is not read.
+  if (signedInShellOrigin() !== undefined) return requestShellToken('services');
   const tokenUri = process.env.TOKEN_URI;
   const clientId = process.env.CLIENT_ID;
   const clientSecret = process.env.CLIENT_SECRET;

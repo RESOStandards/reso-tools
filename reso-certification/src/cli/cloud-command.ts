@@ -28,6 +28,7 @@ import { type StartCloudRunInput, whyNotSuccessful } from '../cloud/start.js';
 import { DD_DEFAULT_SAMPLE_LIMIT_TEXT, isDDLimitBelowDefault } from '../sdk/dd-sample-limit.js';
 import type { PipelineResult } from '../sdk/types.js';
 import type { EntryOutcome } from './render.js';
+import { signedInShellOrigin } from './signed-in-shell.js';
 import { cell, renderTable } from './table.js';
 
 /** One config entry as it ran: its label, the configuration that ran and its outcome. Any of the five endorsements. */
@@ -252,8 +253,12 @@ export const cloudTargetLabel = (config: CloudRunConfig): string | undefined => 
 
 export const present = (value: string | undefined): boolean => typeof value === 'string' && value.trim() !== '';
 
-/** True when one complete set of RESO credentials is there: the OAuth2 client credentials, or the CERT_AUTH_API_* set. */
+/**
+ * True when one complete set of RESO credentials is there: the signed-in shell that started this command, the OAuth2
+ * client credentials, or the CERT_AUTH_API_* set.
+ */
 export const hasCloudCredentials = (env: Readonly<Record<string, string | undefined>>): boolean => {
+  if (signedInShellOrigin(env) !== undefined) return true;
   const clientCredentials = present(env.TOKEN_URI) && present(env.CLIENT_ID) && present(env.CLIENT_SECRET);
   const providerToken = present(env.CERT_AUTH_API_BASE_URL) && present(env.CERT_AUTH_API_USERNAME) && present(env.CERTIFICATION_API_KEY);
   return clientCredentials || providerToken;
