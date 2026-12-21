@@ -418,7 +418,18 @@ const isValidDataDictionaryVersion = (version = '') => getValidDataDictionaryVer
 const compareByCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const RESOURCE_PROPERTY_ORDER = ['fields', 'count', 'keyField', 'keys'];
-const FIELD_PROPERTY_ORDER = ['count', 'lookups', 'sourceModel', 'sourceModelField', 'values', 'valuesOmitted', 'keyField', 'keys'];
+const FIELD_PROPERTY_ORDER = [
+  'count',
+  'lookups',
+  'sourceModel',
+  'sourceModelField',
+  'values',
+  'valuesOmitted',
+  'keyField',
+  'keys',
+  'parentKeyField',
+  'parentKeys'
+];
 
 /** An object's entries by name, each value passed through `valueOf`. */
 const sortedByName = (object = {}, valueOf = value => value) =>
@@ -440,6 +451,33 @@ const inPropertyOrder = (node = {}, order = []) =>
 /** A set of record keys, collected as the keys of a map, as a sorted list. */
 const keyListOf = keys => Object.keys(keys ?? {}).sort(compareByCodeUnit);
 
+/**
+ * THE PARENT KEY RULE: a field that lists the keys of expanded records (the key field rule, see updateCacheAndStats)
+ * also says which record each one was expanded from. `parentKeyField` names the key field of the requested resource
+ * (Property: ListingKey), and `parentKeys` gives, for every key in the field's `keys`, the keys of its parents:
+ *
+ *   "keyField": "MediaKey",         "keys": ["m1", "m2"],
+ *   "parentKeyField": "ListingKey", "parentKeys": { "m1": ["L1"], "m2": ["L1", "L2"] }
+ *
+ * A list, because one expanded record can be served under several parents. An empty list when no parent of that
+ * record was served with a key value: the key is still listed, and no parent is made up for it. The parent is always
+ * the record of the requested resource, since the validator files a finding at any depth on the first-level
+ * expansion (parseNestedPropertyForResourceAndField resolves one level).
+ *
+ * The pairs are collected as the keys of a map, one `[expanded key, parent key]` pair each, written as JSON text, so
+ * that a pair met twice is held once, two strategies' pairs unite as their keys do, and no key served by a provider
+ * is ever used as a property name on its own.
+ */
+const parentPairOf = (key, parentKey) => JSON.stringify([String(key), String(parentKey)]);
+
+/** The report's `parentKeys`: every listed key with the sorted list of its parents' keys, in the order of the keys. */
+const parentKeysOf = (keys, pairs) => {
+  const parents = Object.keys(pairs ?? {})
+    .map(pair => JSON.parse(pair))
+    .reduce((byKey, [key, parentKey]) => byKey.set(key, [...(byKey.get(key) ?? []), parentKey]), new Map());
+  return Object.fromEntries(keyListOf(keys).map(key => [key, (parents.get(key) ?? []).sort(compareByCodeUnit)]));
+};
+
 const fieldInReportOrder = field =>
   field && typeof field === 'object'
     ? inPropertyOrder(
@@ -448,7 +486,9 @@ const fieldInReportOrder = field =>
         ...(field.lookups ? { lookups: sortedByName(field.lookups) } : {}),
         ...(field.values ? { values: sortedByName(field.values) } : {}),
         // the keys of the expanded records this field brought in
-        ...(field.keys ? { keys: keyListOf(field.keys) } : {})
+        ...(field.keys ? { keys: keyListOf(field.keys) } : {}),
+        // and, for each of them, the keys of the records it was expanded from (the parent key rule)
+        ...(field.parentKeys ? { parentKeys: parentKeysOf(field.keys, field.parentKeys) } : {})
       },
       FIELD_PROPERTY_ORDER
     )
@@ -483,8 +523,9 @@ const cacheInReportOrder = (cache, { withKeyList }) =>
 
 /**
  * The record keys of a finding are collected as the keys of a map and reported as a list: the entry's own (the
- * requested resource's records) and each field's (the records an expansion brought in). A field with no keys keeps
- * the shape it had. Everything comes out in the report order.
+ * requested resource's records) and each field's (the records an expansion brought in, each with the keys of its
+ * parents: the parent key rule). A field with no keys keeps the shape it had. Everything comes out in the report
+ * order.
  */
 const changeKeyMapToList = errorCache => cacheInReportOrder(errorCache, { withKeyList: true });
 
@@ -609,6 +650,8 @@ const capitalizeAjvMessage = (message, isWarning) => {
  * @param {String} obj.sourceModelField
  * @param {String | null} obj.keyField
  * @param {String | null} obj.keyFieldValue
+ * @param {String | null} obj.parentKeyField for an expanded record, the key field of the requested resource
+ * @param {String | null} obj.parentKeyFieldValue for an expanded record, the key of the record it was expanded from
  * @param {String?} obj.failedEnum
  * @param {{totalErrors: Number, totalWarnings: Number}} obj.stats
  * @param {boolean} obj.isWarning
@@ -627,6 +670,8 @@ const updateCacheAndStats = ({
   sourceModelField,
   keyField,
   keyFieldValue,
+  parentKeyField,
+  parentKeyFieldValue,
   failedEnum,
   failedTypeValue
 }) => {
@@ -732,6 +777,19 @@ const updateCacheAndStats = ({
     }
     if (keyFieldValue) {
       node.keys[keyFieldValue] = true;
+    }
+
+    // The parent key rule: the expanded record's key is paired with the key of the record it was expanded from.
+    // Added beside `keyField` and `keys`, which stay as they were. An expanded record with no key value lists
+    // nothing, as before; one whose parent has no key value is listed in `keys` with no pair.
+    if (parentKeyField) {
+      if (!node.parentKeyField) {
+        node.parentKeyField = parentKeyField;
+        node.parentKeys = {};
+      }
+      if (keyFieldValue && parentKeyFieldValue) {
+        node.parentKeys[parentPairOf(keyFieldValue, parentKeyFieldValue)] = true;
+      }
     }
   }
 

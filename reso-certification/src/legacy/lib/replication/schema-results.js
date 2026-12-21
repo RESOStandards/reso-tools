@@ -12,7 +12,7 @@
  * the counts here follow a conservative rule:
  *
  *   - The distinct findings are the UNION across strategies: every message, resource, field, lookup value, recorded
- *     value and record key any strategy reported.
+ *     value and record key any strategy reported, and every pairing of an expanded record's key with a parent's.
  *   - A count at the finest level (a field, a lookup value, a recorded value) is the LARGEST count one strategy gave
  *     it, never the sum. One strategy alone met that many, so the union holds at least that many: it can be low when
  *     two strategies met different records failing the same way, and it cannot be high.
@@ -56,6 +56,9 @@ const mergeField = (a, b) => {
   if (a.values || b.values) merged.values = firstValuesByRule(mergeCounted(a.values, b.values));
   // The keys of the expanded records this field brought in: united, as the resource's own keys are below.
   if (a.keys || b.keys) merged.keys = { ...a.keys, ...b.keys };
+  // Each of those keys with the keys of its parents (the parent key rule, see schema/utils): the pairs are united
+  // too, so a record one strategy met under one parent and another strategy under another lists both.
+  if (a.parentKeys || b.parentKeys) merged.parentKeys = { ...a.parentKeys, ...b.parentKeys };
 
   if (a.count !== undefined || b.count !== undefined) {
     // The recorded values are separate entries beneath the field, so the field holds at least their sum.

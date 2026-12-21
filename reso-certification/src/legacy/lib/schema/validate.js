@@ -516,6 +516,14 @@ const generateErrorReport = ({
         isExpansion: !!sourceModel
       });
 
+    // An expanded record's key is reported with the key of the record it was expanded from (the parent key rule,
+    // see schema/utils): that record is the requested resource's, at the same place in the payload. Read only; the
+    // payload is not changed, and what is validated is not either.
+    const parentKeyField = sourceModel && keyField ? getKeyFieldForResource(resourceName) : null;
+    const parentKeyFieldValue = parentKeyField
+      ? getValueForKeyField({ keyField: parentKeyField, payload, index: multiPayload ? index : 0, isExpansion: false })
+      : null;
+
     updateCacheAndStats({
       cache: isWarning ? warningsCache : errorCache,
       resourceName: resourceName,
@@ -529,6 +537,8 @@ const generateErrorReport = ({
       sourceModelField,
       keyField,
       keyFieldValue,
+      parentKeyField,
+      parentKeyFieldValue,
       failedEnum,
       failedTypeValue
     });
