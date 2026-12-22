@@ -4,6 +4,7 @@
  * Builds the correct OData URL for each scenario type from resolved TestParams.
  */
 
+import { buildResourceUrl } from '../test-runner/client.js';
 import type { TestParams } from './sampling.js';
 import type {
   CollectionScenario,
@@ -26,6 +27,7 @@ export interface QuerySpec {
 
 /** Resolve a param reference (e.g., 'integerValueLow') to its actual value. */
 const resolveParam = (params: TestParams, paramName: string): string | number | undefined => {
+  // An integer above 2^53 arrives here as its digits in a string, and is written into the filter digit for digit.
   if (paramName === 'now') return 'now()';
   return (params as unknown as Record<string, string | number | undefined>)[paramName];
 };
@@ -269,7 +271,9 @@ const buildStructuralUrl = (serverUrl: string, resource: string, params: TestPar
     case 'service-document':
       return { url: serverUrl, selectFields: [] };
     case 'fetch-by-key':
-      return { url: `${serverUrl}/${resource}('${params.keyValue}')`, selectFields: [params.keyField] };
+      // The key is written from its type in the server's metadata: Resource(123) for a numeric key,
+      // Resource('abc') for a string key (Web API Core 2.5.3: "How the key is referenced depends on its type").
+      return { url: buildResourceUrl(serverUrl, resource, params.keyValue, params.keyType), selectFields: [params.keyField] };
     case 'select': {
       // Project a MULTI-field list (key + a sampled data field), not just the key. A key-only $select degenerates
       // to "a key projection returns rows" and can't catch a server that mishandles a real multi-field projection.

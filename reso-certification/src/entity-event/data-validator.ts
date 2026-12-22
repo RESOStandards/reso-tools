@@ -13,7 +13,8 @@
  * 1. One `in` query per resource for the sampled keys (up to batchSize keys per request), a single page. A
  *    record missing from it is never a failure. `@odata.nextLink` is not followed here: following it would be a
  *    new testing rule on a ratified specification, so it waits for the next major version.
- * 2. Each key missing from that answer is asked for by itself, `GET /Resource('key')`. A 200 is a valid
+ * 2. Each key missing from that answer is asked for by itself, `GET /Resource('key')`, or `GET /Resource(123)`
+ *    when the key is numeric. A 200 is a valid
  *    sample, and the record is validated like one from the query. A 404 is a valid sample: the record is no
  *    longer available. Any other answer is a server error, reported as a warning naming the key and the
  *    status. It is not a test failure, because an error on one record can have other causes.
@@ -23,18 +24,28 @@
  * fails: there is no valid sample to certify on (decided by the Transport Workgroup chair, 2026-11-30).
  *
  * Every record returned is validated against the Edm types declared in $metadata.
+ *
+ * Every key is written from the type the resource's key has in $metadata: a numeric key without quotes, a
+ * string key in single quotes, in the `in` list and in the request by key alike. An event carries its record's
+ * key as text (ResourceRecordKey is Edm.String). When that text is not a valid literal of the key's type, the
+ * request is still written as the metadata declares the key, and a warning names the value.
  */
 
-import { isResilienceError } from '@reso-standards/reso-client';
+import { isResilienceError, keyListText } from '@reso-standards/reso-client';
 import { buildResourceUrl, odataRequest } from '../test-runner/client.js';
 import { validateRecordAgainstMetadata } from '../test-runner/edm-validator.js';
+import { describeEntity, exactRecords, keyLiteralProblem, keyTypeOf } from '../test-runner/keys.js';
 import type { EntityType, ParsedMetadata, TestAssertion } from '../test-runner/types.js';
+import { maxSequence, minSequence, reportSequence } from './sequence.js';
 import type { DataValidationResult, EntityEventConfig, EntityEventRecord } from './types.js';
 
 // ── Constants ──
 
 const HTTP_OK = 200;
 const HTTP_NOT_FOUND = 404;
+
+/** How a record is named in text when the metadata does not declare its resource: as the event carries its key, a string. */
+const EDM_STRING = 'Edm.String';
 
 const VALID_SAMPLE_DESCRIPTION = 'Sampled records give a valid sample';
 const VALID_SAMPLE_EXPECTED = `(at least 1 sampled record returned, or answering HTTP ${HTTP_NOT_FOUND} by key)`;
@@ -44,8 +55,13 @@ const BY_KEY_EXPECTED = `(HTTP ${HTTP_OK} or HTTP ${HTTP_NOT_FOUND})`;
 
 type ODataRecord = Readonly<Record<string, unknown>>;
 
-/** What the query for several records came back with: its records, or how it failed. */
-type BatchAnswer = { readonly ok: true; readonly records: ReadonlyArray<ODataRecord> } | { readonly ok: false; readonly answer: string };
+/**
+ * What the query for several records came back with: its records and the key of each, or how it failed. The
+ * keys are read from the text the server sent, so a numeric key above 2^53 keeps every digit.
+ */
+type BatchAnswer =
+  | { readonly ok: true; readonly records: ReadonlyArray<ODataRecord>; readonly keys: ReadonlyArray<string> }
+  | { readonly ok: false; readonly answer: string };
 
 /** What a request for one record by key came back with. */
 type KeyAnswer =
@@ -119,13 +135,12 @@ const chunk = <T>(arr: ReadonlyArray<T>, size: number): ReadonlyArray<ReadonlyAr
 const getKeyFieldName = (entityType: EntityType): string | undefined => entityType.keyProperties[0];
 
 /**
- * Builds an OData `in` filter expression for a batch of keys.
- * Example: `ListingKey in ('key1','key2','key3')`
+ * Builds an OData `in` filter expression for a batch of keys, each written from the key's type in the metadata.
+ * Examples: `ListingKey in ('key1','key2','key3')` for a string key, `ListingKeyNumeric in (1,2,3)` for a
+ * numeric one.
  */
-const buildInFilter = (keyField: string, keys: ReadonlyArray<string>): string => {
-  const quotedKeys = keys.map(k => `'${k.replace(/'/g, "''")}'`).join(',');
-  return `${keyField} in (${quotedKeys})`;
-};
+const buildInFilter = (keyField: string, keys: ReadonlyArray<string>, keyType: string | undefined): string =>
+  `${keyField} in ${keyListText(keys, keyType)}`;
 
 /**
  * Asks for several records in one query using the OData `in` operator, and reads the one page that comes back.
@@ -135,10 +150,11 @@ const fetchBatch = async (
   serverUrl: string,
   resource: string,
   keyField: string,
+  keyType: string | undefined,
   keys: ReadonlyArray<string>,
   authToken: string
 ): Promise<BatchAnswer> => {
-  const filter = buildInFilter(keyField, keys);
+  const filter = buildInFilter(keyField, keys, keyType);
   const url = `${buildResourceUrl(serverUrl, resource)}?$filter=${encodeURIComponent(filter)}`;
 
   try {
@@ -146,20 +162,31 @@ const fetchBatch = async (
     if (response.status !== HTTP_OK) return { ok: false, answer: httpStatusText(response.status) };
 
     const { body } = response;
-    return { ok: true, records: isODataRecord(body) && Array.isArray(body.value) ? body.value.filter(isODataRecord) : [] };
+    return {
+      ok: true,
+      records: isODataRecord(body) && Array.isArray(body.value) ? body.value.filter(isODataRecord) : [],
+      keys: exactRecords(response).map(record => String(record[keyField]))
+    };
   } catch (err) {
     return { ok: false, answer: describeThrown(err) };
   }
 };
 
 /**
- * Asks for one record by its key, `GET /Resource('key')`. A 200 with a record is the record, a 404 is a record
+ * Asks for one record by its key, written from the key's type: `GET /Resource('key')`, or `GET /Resource(123)`
+ * for a numeric key. A 200 with a record is the record, a 404 is a record
  * that is no longer available, and anything else (another status, a 200 with no record in it, a timeout or a
  * network error) is a server error.
  */
-const fetchByKey = async (serverUrl: string, resource: string, key: string, authToken: string): Promise<KeyAnswer> => {
+const fetchByKey = async (
+  serverUrl: string,
+  resource: string,
+  key: string,
+  keyType: string | undefined,
+  authToken: string
+): Promise<KeyAnswer> => {
   try {
-    const response = await odataRequest({ method: 'GET', url: buildResourceUrl(serverUrl, resource, key), authToken });
+    const response = await odataRequest({ method: 'GET', url: buildResourceUrl(serverUrl, resource, key, keyType), authToken });
     if (response.status === HTTP_NOT_FOUND) return { kind: 'not-found' };
     if (response.status !== HTTP_OK) return { kind: 'server-error', answer: httpStatusText(response.status) };
     return isODataRecord(response.body)
@@ -189,7 +216,7 @@ const assertKeyAnswer = (
   entityType: EntityType,
   strict: boolean
 ): ReadonlyArray<TestAssertion> => {
-  const subject = `${resource}('${key}')`;
+  const subject = describeEntity(resource, key, keyTypeOf(entityType));
   if (answer.kind === 'record') {
     return [
       { description: `${subject}: returned by key`, status: 'pass' },
@@ -229,13 +256,23 @@ const checkKeys = async (
   config: EntityEventConfig,
   authToken: string
 ): Promise<RecordCheckOutcome> => {
-  const batch = await fetchBatch(config.serverUrl, resource, keyField, keys, authToken);
+  const keyType = keyTypeOf(entityType);
+  const batch = await fetchBatch(config.serverUrl, resource, keyField, keyType, keys, authToken);
   const records = batch.ok ? batch.records : [];
 
   // Diff the answer against the keys asked for. A failed query returned nothing, so every key is missing.
-  const returnedKeys = new Set(records.map(r => String(r[keyField])));
+  const returnedKeys = new Set(batch.ok ? batch.keys : []);
   const missingKeys = keys.filter(key => !returnedKeys.has(key));
-  const byKey = await inSequence(missingKeys, async key => ({ key, answer: await fetchByKey(config.serverUrl, resource, key, authToken) }));
+  const byKey = await inSequence(missingKeys, async key => ({
+    key,
+    answer: await fetchByKey(config.serverUrl, resource, key, keyType, authToken)
+  }));
+
+  // A key that is not a valid literal of the type the metadata gives it was still written as that type.
+  const keyProblems = keys.flatMap(key => {
+    const problem = keyLiteralProblem(keyField, key, keyType);
+    return problem === undefined ? [] : [{ key, problem }];
+  });
 
   const serverErrors = byKey.flatMap(({ key, answer }) => (answer.kind === 'server-error' ? [{ key, answer: answer.answer }] : []));
   const batchWarning = batch.ok
@@ -254,12 +291,19 @@ const checkKeys = async (
               actual: batch.answer
             }
           ]),
+      ...keyProblems.map(({ key, problem }) => ({
+        description: `${describeEntity(resource, key, keyType)}: ${problem}`,
+        status: 'warn' as const,
+        expected: `(a valid ${keyType} literal)`,
+        actual: key
+      })),
       ...records.flatMap(record => validateRecordAgainstMetadata(record, entityType, config.strict)),
       ...byKey.flatMap(({ key, answer }) => assertKeyAnswer(resource, key, answer, entityType, config.strict))
     ],
     warnings: [
       ...batchWarning,
-      ...serverErrors.map(({ key, answer }) => `${resource}('${key}'): server error on the request by key (${answer})`)
+      ...keyProblems.map(({ key, problem }) => `${describeEntity(resource, key, keyType)}: ${problem}`),
+      ...serverErrors.map(({ key, answer }) => `${describeEntity(resource, key, keyType)}: server error on the request by key (${answer})`)
     ],
     notFoundKeys: byKey.filter(({ answer }) => answer.kind === 'not-found').map(({ key }) => ({ resource, key })),
     recordsValidated: records.length + byKey.filter(({ answer }) => answer.kind === 'record').length,
@@ -340,7 +384,10 @@ export const validateEventData = async (
 
   // Calculate sequence range
   const sequences = events.map(e => e.EntityEventSequence);
-  const sequenceRange = sequences.length > 0 ? { min: Math.min(...sequences), max: Math.max(...sequences) } : null;
+  const lowest = minSequence(sequences);
+  const highest = maxSequence(sequences);
+  const sequenceRange =
+    lowest !== undefined && highest !== undefined ? { min: reportSequence(lowest), max: reportSequence(highest) } : null;
 
   // The query for several records, then each missing key by itself, one resource at a time
   const outcomes = (
@@ -368,17 +415,18 @@ export const validateEventData = async (
   const eventsWithUrl = events.filter(e => e.ResourceRecordUrl);
   for (const event of eventsWithUrl) {
     const record = await fetchByUrl(event.ResourceRecordUrl!, authToken);
+    const entityType = metadata.entityTypes.find(et => et.name === event.ResourceName);
+    const subject = describeEntity(event.ResourceName, event.ResourceRecordKey, keyTypeOf(entityType) ?? EDM_STRING);
     if (record) {
-      const entityType = metadata.entityTypes.find(et => et.name === event.ResourceName);
       if (entityType) {
         assertions.push({
-          description: `ResourceRecordUrl for ${event.ResourceName}('${event.ResourceRecordKey}'): fetchable`,
+          description: `ResourceRecordUrl for ${subject}: fetchable`,
           status: 'pass'
         });
       }
     } else {
       assertions.push({
-        description: `ResourceRecordUrl for ${event.ResourceName}('${event.ResourceRecordKey}'): not fetchable`,
+        description: `ResourceRecordUrl for ${subject}: not fetchable`,
         status: 'warn',
         expected: '(200 response)',
         actual: '(not found or error)'

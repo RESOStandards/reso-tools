@@ -6,9 +6,14 @@
  * - EntityEvent collection (read-only, with query support)
  * - Canary resource CRUD (triggers EntityEvent writes)
  * - OAuth2 token endpoint
+ *
+ * A key is routed whether a request wrote it in quotes or bare. The handlers answer 400 when it is
+ * not written as the type the metadata gives it.
  */
 import type { Server } from 'node:http';
 import express from 'express';
+import { keyTypeOf } from '../../test-runner/keys.js';
+import { getEntityType, parseMetadataXml } from '../../test-runner/metadata.js';
 import {
   handleCanaryCreate,
   handleCanaryDelete,
@@ -20,8 +25,13 @@ import {
   handleEntityEventWrite,
   handleMetadata,
   handleTokenEndpoint,
-  setBaseUrl
+  setBaseUrl,
+  setCanaryKey
 } from './handlers.js';
+
+/** A key predicate at the end of a path, quoted or bare: `('abc')` or `(123)`. */
+const KEY_PREDICATE_PATTERN = '\\(.+\\)$';
+const EDM_STRING = 'Edm.String';
 
 export interface EntityEventMockServerOptions {
   readonly metadataXml: string;
@@ -38,6 +48,11 @@ export const startMockEntityEventServer = async (
   const { canaryResource, metadataXml } = options;
   const port = options.port ?? 0;
 
+  // The canary's key field and type come from the metadata this server serves, as every key does.
+  const canaryType = getEntityType(parseMetadataXml(metadataXml), canaryResource);
+  const canaryKeyField = canaryType?.keyProperties[0];
+  if (canaryKeyField !== undefined) setCanaryKey(canaryKeyField, keyTypeOf(canaryType) ?? EDM_STRING);
+
   // Metadata
   app.get(/^\/\$metadata$/, handleMetadata(metadataXml));
 
@@ -45,7 +60,7 @@ export const startMockEntityEventServer = async (
   app.post('/oauth/token', handleTokenEndpoint());
 
   // EntityEvent — read-only
-  const eeKeyPattern = /^\/EntityEvent\('([^']+)'\)$/;
+  const eeKeyPattern = new RegExp(`^/EntityEvent${KEY_PREDICATE_PATTERN}`);
   app.get('/EntityEvent', handleEntityEventQuery());
   app.get(eeKeyPattern, handleEntityEventByKey());
   app.post('/EntityEvent', handleEntityEventWrite());
@@ -53,7 +68,7 @@ export const startMockEntityEventServer = async (
   app.delete(eeKeyPattern, handleEntityEventWrite());
 
   // Canary resource — full CRUD
-  const canaryKeyPattern = new RegExp(`^/${canaryResource}\\('([^']+)'\\)$`);
+  const canaryKeyPattern = new RegExp(`^/${canaryResource}${KEY_PREDICATE_PATTERN}`);
   app.get(`/${canaryResource}`, handleCanaryQuery(canaryResource));
   app.post(`/${canaryResource}`, handleCanaryCreate(canaryResource));
   app.patch(canaryKeyPattern, handleCanaryUpdate(canaryResource));

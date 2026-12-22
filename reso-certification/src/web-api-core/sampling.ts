@@ -9,12 +9,13 @@
 
 import { type EnumRepresentation, isDeadlineError } from '@reso-standards/reso-client';
 import type { CsdlEnumType } from '@reso-standards/reso-metadata-utils';
-import { type ODataRequester, buildResourceUrl, webRequester } from '../test-runner/index.js';
+import { type ODataRequester, buildResourceUrl, exactBody, exactRecords, keyTypeOf, webRequester } from '../test-runner/index.js';
 import type { EntityType } from '../test-runner/types.js';
 import { extractNextLink } from './assertions.js';
 import { type DeclaredType, declaredTypesOf } from './declared-types.js';
 import type { NowFieldPastness } from './empty-verdict.js';
 import { type EnumCandidate, isMultiRep, isSingleRep, selectEnumCandidates } from './enum-selection.js';
+import { type CoreInteger, compareExact, exactInteger, isUnsafeInteger, toCoreInteger } from './exact-integer.js';
 import {
   type FieldOverrides,
   MIN_DISCRIMINATING_VALUES,
@@ -31,7 +32,11 @@ import type { StandardMap } from './standard-map.js';
 export interface TestParams {
   readonly resource: string;
   readonly keyField: string;
+  /** A sampled key value, exact: every digit the server sent, also for an Edm.Int64 above 2^53. */
   readonly keyValue: string;
+  /** The Edm type the key property has in the server's metadata. A request by key writes the key from it: a
+   *  numeric key without quotes, a string key in single quotes. Absent only when the resource has no key. */
+  readonly keyType?: string;
   /** Optional OriginatingSystemName / OriginatingSystemID scope. When set, every resource-data filter query is
    *  AND-scoped to it (mirrors the DD replication `prepareFilterExpression`), so a multi-tenant provider is
    *  certified against the recipient org's own rows rather than reading "from the top". OSN takes precedence
@@ -42,18 +47,18 @@ export interface TestParams {
   readonly enumMode: EnumMode;
   readonly integerField?: string;
   /** Median sampled value — for eq / ge / le / ne (the value's own record satisfies eq/ge/le; ne is gated). */
-  readonly integerValueLow?: number;
+  readonly integerValueLow?: CoreInteger;
   readonly integerValueHigh: number;
   /** Sampled MIN — the `gt` target. `field gt min` matches iff a larger value exists (≥2 distinct), so the
    *  empty-verdict gates it on the distinct count. Using the median would false-fail at low cardinality
    *  (median == max when ≤2 distinct → `gt median` is correctly empty yet was scored a defect). */
-  readonly integerValueMin?: number;
+  readonly integerValueMin?: CoreInteger;
   /** Sampled MAX — the `lt` target (symmetric to {@link integerValueMin}). */
-  readonly integerValueMax?: number;
+  readonly integerValueMax?: CoreInteger;
   /** Sentinel for the `not(integerField le <sentinel>)` scenario — below the field's floor so `not` matches
    *  every record (guaranteed non-empty). `-1` for a non-negative field (the old Commander value), or below
    *  the sampled min for a signed one. Absent when there is no integer field. */
-  readonly integerNotSentinel?: number;
+  readonly integerNotSentinel?: CoreInteger;
   readonly decimalField?: string;
   readonly decimalValueLow?: number;
   readonly decimalValueHigh?: number;
@@ -120,7 +125,7 @@ export interface TestParams {
   /** Ranked candidate fields for the SCALAR slots (standard-first — see selectScalarCandidates), the scalar
    *  counterpart of the enum ladders above. The runner substitutes each in turn when the primary field is not
    *  queryable, so a server that rejects `$filter` on one field no longer fails the whole type. */
-  readonly integerCandidates?: ReadonlyArray<ScalarCandidate<number>>;
+  readonly integerCandidates?: ReadonlyArray<ScalarCandidate<CoreInteger>>;
   readonly decimalCandidates?: ReadonlyArray<ScalarCandidate<number>>;
   readonly dateCandidates?: ReadonlyArray<ScalarCandidate<string>>;
   /** Map from single-lookup field name to its RESO.OData.Metadata.LookupName
@@ -190,7 +195,12 @@ export const isSampleComplete = (body: unknown): boolean => {
  *  matches every record (guaranteed non-empty, making an empty result a determinate defect). A non-negative
  *  field yields `-1` (min ≥ 0 ⇒ min−1 ≥ −1, so the −1 clamp wins — the old Commander value); a signed field
  *  yields `sampledMin − 1`. Undefined when the field has no finite sampled values. */
-export const integerNotSentinelFor = (values: ReadonlyArray<unknown>): number | undefined => {
+export const integerNotSentinelFor = (values: ReadonlyArray<unknown>): CoreInteger | undefined => {
+  // An integer a number cannot hold exactly: the floor is found among the exact values, never the rounded ones.
+  if (values.some(isUnsafeInteger)) {
+    const lowest = exactIntegers(values)[0];
+    return lowest === undefined ? undefined : toCoreInteger(lowest - 1n < -1n ? lowest - 1n : -1n);
+  }
   // Drop null/undefined BEFORE coercion — Number(null) is 0, which would masquerade as a real floor of 0.
   const nums = values
     .filter(v => v != null)
@@ -318,6 +328,13 @@ export interface SampledRecords {
    *  in under SAMPLE_TOP. Anything else is conservatively incomplete, because this drives the `ne`/`gt`/`lt`
    *  empty-verdict's pass-vs-skip split and a false "complete" would let a `ne` false-PASS through. */
   readonly complete: boolean;
+  /** The first sampled record's key property values, exact: read from the text the server sent, so an integer
+   *  above 2^53 keeps every digit. For writing a request by key; the sample's records are unchanged. */
+  readonly firstRecordExact?: Readonly<Record<string, unknown>>;
+  /** The sampled records with every integer above 2^53 exact (a bigint), in the same order as `records`. Present
+   *  only when a page carried such an integer; absent, `records` already holds every value exactly. For reading
+   *  the values of integer fields; everything else reads `records`. */
+  readonly exactRecords?: ReadonlyArray<Record<string, unknown>>;
 }
 
 /**
@@ -347,6 +364,11 @@ const sampleRecords = async (firstUrl: string, authToken: string, requester: ODa
 
   // Local mutable accumulators for the paging walk, scoped to this function and never leaked.
   const records: Record<string, unknown>[] = [...pageRecords(first.body)];
+  // The same pages read with every large integer exact. `exactBody` gives back the parsed body itself when the
+  // text has no such integer, so `sawLargeInteger` stays false and nothing else changes.
+  const exactFirst = exactBody(first);
+  const exact: Record<string, unknown>[] = [...pageRecords(exactFirst)];
+  let sawLargeInteger = exactFirst !== first.body;
   let nextLink = extractNextLink(first.body);
   let pagesFetched = 1;
   // Only the ABNORMAL exits are recorded as we go. The normal pair is derived at the end from the final state,
@@ -382,6 +404,9 @@ const sampleRecords = async (firstUrl: string, authToken: string, requester: ODa
       break;
     }
     records.push(...got);
+    const exactPage = exactBody(page);
+    exact.push(...pageRecords(exactPage));
+    sawLargeInteger = sawLargeInteger || exactPage !== page.body;
     nextLink = extractNextLink(page.body);
   }
 
@@ -395,8 +420,36 @@ const sampleRecords = async (firstUrl: string, authToken: string, requester: ODa
     records: sampled,
     pagesFetched,
     stopReason,
-    complete: stopReason === 'exhausted'
+    complete: stopReason === 'exhausted',
+    firstRecordExact: exactRecords(first)[0],
+    ...(sawLargeInteger && exact.length === records.length ? { exactRecords: exact.slice(0, SAMPLE_TOP) } : {})
   };
+};
+
+/** The distinct exact integers among the values, lowest first. A value that is not an integer is left out. */
+const exactIntegers = (values: ReadonlyArray<unknown>): ReadonlyArray<bigint> =>
+  [...new Set(values.flatMap(v => exactInteger(v) ?? []))].sort(compareExact);
+
+/**
+ * Min / median / max / distinct-count of an integer field's sampled values.
+ *
+ * When every value is within the range a number holds exactly, this is {@link numericStats}, unchanged. When
+ * one is not (an Edm.Int64 above 2^53), the statistics are taken over the exact integers, so the value a filter
+ * sends is one the server sent, and two values next to each other count as two.
+ */
+export const integerStats = (
+  values: ReadonlyArray<unknown>
+): { readonly min: CoreInteger; readonly median: CoreInteger; readonly max: CoreInteger; readonly distinct: number } | undefined => {
+  if (!values.some(isUnsafeInteger)) return numericStats(values);
+  const ints = exactIntegers(values);
+  return ints.length === 0
+    ? undefined
+    : {
+        min: toCoreInteger(ints[0]),
+        median: toCoreInteger(ints[Math.floor(ints.length / 2)]),
+        max: toCoreInteger(ints[ints.length - 1]),
+        distinct: ints.length
+      };
 };
 
 /** Numeric min / median / max / distinct-count of a field's sampled values, NUMERICALLY deduped. An
@@ -657,6 +710,7 @@ export const resolveTestParams = async (
       skippedTypes: [NO_KEY_DECLARED]
     };
   }
+  const keyType = keyTypeOf(entityType);
   const skippedTypes: string[] = [];
 
   // Resource-aware OriginatingSystem (OSN/OSID) scope: apply the recipient-org filter ONLY when this resource's
@@ -693,6 +747,7 @@ export const resolveTestParams = async (
       resource,
       keyField,
       keyValue: '',
+      keyType,
       enumMode,
       integerValueHigh: 2147483647,
       sampleComplete,
@@ -702,7 +757,9 @@ export const resolveTestParams = async (
     };
   }
 
-  const keyValue = String(records[0][keyField] ?? '');
+  // The key value a request by key will name. Read from the text the server sent, so a numeric key above 2^53
+  // is the value the server has and not the number it rounds to.
+  const keyValue = String(sample.firstRecordExact?.[keyField] ?? records[0][keyField] ?? '');
   const declaredTypes = declaredTypesOf(entityType.properties, records, enumTypes);
 
   // Categorize fields by type
@@ -736,7 +793,16 @@ export const resolveTestParams = async (
   // selectScalarCandidates). The primary is the top-ranked candidate; the runner walks the rest when the server
   // will not filter on it. median → eq/ge/le/ne; min → gt; max → lt (the gt/lt targets must be the extremes so a
   // match exists iff another value lies beyond them — the empty-verdict gates gt/lt on distinct).
-  const integerCandidates = selectScalarCandidates(integerFields, records, standardMap, resource, numericStats, fieldOverrides);
+  // Integer values are read with every digit the server sent. A sampled integer above 2^53 is carried as its
+  // digits in a string, so it can go into a filter and into a report as JSON; within the safe range the values
+  // are the numbers they always were.
+  const integerRecords =
+    sample.exactRecords === undefined
+      ? records
+      : sample.exactRecords.map(record =>
+          Object.fromEntries(integerFields.map(field => [field, typeof record[field] === 'bigint' ? String(record[field]) : record[field]]))
+        );
+  const integerCandidates = selectScalarCandidates(integerFields, integerRecords, standardMap, resource, integerStats, fieldOverrides);
   const intPrimary = integerCandidates[0];
   const integerField = intPrimary?.field;
   const integerValueLow = intPrimary?.stats.median;
@@ -852,6 +918,7 @@ export const resolveTestParams = async (
     resource,
     keyField,
     keyValue,
+    keyType,
     enumMode,
     ...osParams,
     integerField,

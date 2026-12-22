@@ -50,6 +50,17 @@ export type {
 // URI builder
 export { buildUri } from './uri/builder.js';
 export type { UriBuilder } from './uri/builder.js';
+export {
+  formatKeyLiteral,
+  formatKeyPredicate,
+  keyLiteralText,
+  keyListText,
+  isValidKeyLiteral,
+  isNumericKeyType,
+  parseKeyFromUrl,
+  NUMERIC_KEY_TYPES
+} from './uri/key.js';
+export type { KeyValue } from './uri/key.js';
 export { parseQueryString } from './uri/parser.js';
 
 // CSDL parse/validate + the Csdl* types moved to @reso-standards/reso-metadata-utils (reso-tools #221).
@@ -70,6 +81,7 @@ export { createTokenProvider, resolveToken, fetchAccessToken } from './http/auth
 // CRUD helpers
 export { createEntity } from './crud/create.js';
 export { readEntity } from './crud/read.js';
+export type { ReadOptions } from './crud/read.js';
 export { updateEntity } from './crud/update.js';
 export { replaceEntity } from './crud/replace.js';
 export { deleteEntity } from './crud/delete.js';
@@ -78,6 +90,7 @@ export { queryEntities } from './crud/query.js';
 
 // Response parsing
 export { extractAnnotations, isODataCollection, extractEntityData, getNextLink, followAllPages } from './response/parser.js';
+export { parseJsonExact } from './response/exact-json.js';
 export { isODataError, parseODataError, getErrorTargets } from './response/error.js';
 
 // Environment config

@@ -8,6 +8,9 @@
  *
  * @see https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part2-url-conventions.html
  *
+ * A key is written from its Edm type when one is given: pass the key property's type from the
+ * server's `$metadata`, so a numeric key is written without quotes.
+ *
  * @example
  * ```ts
  * const url = buildUri("http://localhost:8080", "Property")
@@ -21,12 +24,16 @@
  * ```
  */
 
+import { type KeyValue, formatKeyLiteral } from './key.js';
+
 /** Intermediate builder state. */
 interface UriBuilderState {
   readonly baseUrl: string;
   readonly resource: string;
-  readonly keyValue?: string;
-  readonly compoundKey?: Readonly<Record<string, string>>;
+  readonly keyValue?: KeyValue;
+  readonly keyType?: string;
+  readonly compoundKey?: Readonly<Record<string, KeyValue>>;
+  readonly compoundKeyTypes?: Readonly<Record<string, string>>;
   readonly selectFields?: ReadonlyArray<string>;
   readonly filterExpr?: string;
   readonly orderbyExpr?: string;
@@ -41,10 +48,17 @@ interface UriBuilderState {
 
 /** Chainable URI builder object. */
 export interface UriBuilder {
-  /** Set simple entity key: `/{Resource}('{key}')`. */
-  key: (value: string) => UriBuilder;
-  /** Set compound entity key: `/{Resource}(Key1='v1',Key2='v2')`. */
-  compoundKey: (keys: Readonly<Record<string, string>>) => UriBuilder;
+  /**
+   * Set simple entity key. `edmType` is the key property's type in the server's `$metadata`, and
+   * decides how the key is written: `/{Resource}(123)` for a numeric type, `/{Resource}('key')`
+   * for Edm.String. Without a type the key is written in quotes.
+   */
+  key: (value: KeyValue, edmType?: string) => UriBuilder;
+  /**
+   * Set compound entity key: `/{Resource}(Key1='v1',Key2=2)`. `edmTypes` gives each key property's
+   * type by name. A key with no type is written in quotes.
+   */
+  compoundKey: (keys: Readonly<Record<string, KeyValue>>, edmTypes?: Readonly<Record<string, string>>) => UriBuilder;
   /** Add $select query option. */
   select: (...fields: ReadonlyArray<string>) => UriBuilder;
   /** Add $filter query option (raw OData filter expression). */
@@ -70,9 +84,10 @@ export interface UriBuilder {
 }
 
 const createBuilder = (state: UriBuilderState): UriBuilder => ({
-  key: (value: string) => createBuilder({ ...state, keyValue: value }),
+  key: (value: KeyValue, edmType?: string) => createBuilder({ ...state, keyValue: value, keyType: edmType }),
 
-  compoundKey: (keys: Readonly<Record<string, string>>) => createBuilder({ ...state, compoundKey: keys }),
+  compoundKey: (keys: Readonly<Record<string, KeyValue>>, edmTypes?: Readonly<Record<string, string>>) =>
+    createBuilder({ ...state, compoundKey: keys, compoundKeyTypes: edmTypes }),
 
   select: (...fields: ReadonlyArray<string>) => createBuilder({ ...state, selectFields: fields }),
 
@@ -100,11 +115,11 @@ const createBuilder = (state: UriBuilderState): UriBuilder => ({
 
     if (state.compoundKey !== undefined) {
       const keyParts = Object.entries(state.compoundKey)
-        .map(([k, v]) => `${k}='${encodeURIComponent(v)}'`)
+        .map(([k, v]) => `${k}=${formatKeyLiteral(v, state.compoundKeyTypes?.[k])}`)
         .join(',');
       path += `(${keyParts})`;
     } else if (state.keyValue !== undefined) {
-      path += `('${encodeURIComponent(state.keyValue)}')`;
+      path += `(${formatKeyLiteral(state.keyValue, state.keyType)})`;
     }
 
     // OData system query option prefix: some servers require %24 encoding

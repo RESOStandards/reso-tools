@@ -50,8 +50,14 @@ export type EntityEventScenarioName =
 
 // ── Data Shapes ──
 
+/**
+ * An EntityEventSequence, exact: a number when a JavaScript number holds the value exactly, and a
+ * bigint with every digit the server sent when it does not (an Edm.Int64 above 2^53).
+ */
+export type EntityEventSequenceValue = number | bigint;
+
 export interface EntityEventRecord {
-  readonly EntityEventSequence: number;
+  readonly EntityEventSequence: EntityEventSequenceValue;
   readonly ResourceName: string;
   readonly ResourceRecordKey: string;
   readonly ResourceRecordUrl?: string;
@@ -60,7 +66,11 @@ export interface EntityEventRecord {
 export interface DataValidationResult {
   readonly totalEvents: number;
   readonly uniqueResources: ReadonlyArray<string>;
-  readonly sequenceRange: { readonly min: number; readonly max: number } | null;
+  /**
+   * The lowest and highest sequence sampled. Each is a number when a number holds it exactly, and
+   * its digits as text when it does not (an Edm.Int64 above 2^53), so the report stays exact as JSON.
+   */
+  readonly sequenceRange: { readonly min: number | string; readonly max: number | string } | null;
   readonly eventsValidated: number;
   readonly notFoundCount: number;
   readonly notFoundKeys: ReadonlyArray<{ readonly resource: string; readonly key: string }>;
