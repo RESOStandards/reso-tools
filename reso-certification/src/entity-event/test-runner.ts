@@ -10,11 +10,13 @@
 
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { keyLiteralText, parseKeyFromUrl } from '@reso-standards/reso-client';
 import { resolveAuthToken } from '../test-runner/auth.js';
 import { buildResourceUrl, odataRequest } from '../test-runner/client.js';
 import { buildScenarioResult } from '../test-runner/helpers.js';
+import { describeEntity, exactBody, exactRecords, keyTypeOf } from '../test-runner/keys.js';
 import { fetchMetadata, getEntityType, loadMetadataFromFile, parseMetadataXml } from '../test-runner/metadata.js';
-import type { EntityType, ParsedMetadata, ScenarioResult, TestAssertion } from '../test-runner/types.js';
+import type { EntityType, ODataResponse, ParsedMetadata, ScenarioResult, TestAssertion } from '../test-runner/types.js';
 import {
   validateJsonResponse,
   validateODataVersionHeader,
@@ -22,28 +24,47 @@ import {
   validateStatusCodeRange
 } from '../test-runner/validators.js';
 import { validateEventData } from './data-validator.js';
-import type { EntityEventConfig, EntityEventRecord, EntityEventTestReport } from './types.js';
+import { compareSequences, isSequence, minSequence, toSequence } from './sequence.js';
+import type { EntityEventConfig, EntityEventRecord, EntityEventSequenceValue, EntityEventTestReport } from './types.js';
+
+// ── Constants ──
+
+const ENTITY_EVENT = 'EntityEvent';
+const EDM_STRING = 'Edm.String';
+
+/**
+ * The type RCP-027 gives EntityEventSequence, the key of EntityEvent. Used for the key of a request
+ * only when the server's metadata does not declare EntityEvent at all, which metadata-valid fails.
+ */
+const ENTITY_EVENT_KEY_TYPE_IN_SPEC = 'Edm.Int64';
+
+/** The key the read-only checks address. No record needs to have it: the server has to refuse the write. */
+const READ_ONLY_PROBE_KEY = 1;
 
 // ── Helpers ──
 
-/** Parses an OData collection response into EntityEventRecord[]. */
-const parseEntityEvents = (body: unknown): ReadonlyArray<EntityEventRecord> => {
-  if (!body || typeof body !== 'object') return [];
-  const obj = body as Record<string, unknown>;
-  if (!Array.isArray(obj.value)) return [];
-  return (obj.value as ReadonlyArray<Record<string, unknown>>).map(v => ({
-    EntityEventSequence: Number(v.EntityEventSequence),
+/** A value as an Edm.String literal in a filter: in single quotes, with any quote inside it doubled. */
+const stringLiteral = (value: string): string => keyLiteralText(value, EDM_STRING);
+
+/**
+ * Parses an OData collection response into EntityEventRecord[].
+ *
+ * The sequences are read from the text the server sent, so an Edm.Int64 above 2^53 keeps every
+ * digit instead of being rounded into a JavaScript number.
+ */
+const parseEntityEvents = (response: ODataResponse): ReadonlyArray<EntityEventRecord> =>
+  exactRecords(response).map(v => ({
+    EntityEventSequence: toSequence(v.EntityEventSequence),
     ResourceName: String(v.ResourceName ?? ''),
     ResourceRecordKey: String(v.ResourceRecordKey ?? ''),
     ...(v.ResourceRecordUrl !== undefined && v.ResourceRecordUrl !== null ? { ResourceRecordUrl: String(v.ResourceRecordUrl) } : {})
   }));
-};
 
 /** Waits for the specified number of milliseconds. */
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 /** The incremental-sync baseline: the newest sequence on the server, or the status that refused it. */
-type Baseline = { readonly sequence: number } | { readonly sequence: null; readonly status: number };
+type Baseline = { readonly sequence: EntityEventSequenceValue } | { readonly sequence: null; readonly status: number };
 
 /**
  * Reads the newest EntityEventSequence on the server, 0 for an empty log.
@@ -53,10 +74,10 @@ type Baseline = { readonly sequence: number } | { readonly sequence: null; reado
  * counted as new, and incremental-sync passed whether or not anything had been written.
  */
 const fetchBaseline = async (serverUrl: string, authToken: string): Promise<Baseline> => {
-  const url = `${buildResourceUrl(serverUrl, 'EntityEvent')}?$orderby=EntityEventSequence desc&$top=1`;
+  const url = `${buildResourceUrl(serverUrl, ENTITY_EVENT)}?$orderby=EntityEventSequence desc&$top=1`;
   const response = await odataRequest({ method: 'GET', url, authToken });
   if (response.status !== 200) return { sequence: null, status: response.status };
-  const [newest] = parseEntityEvents(response.body);
+  const [newest] = parseEntityEvents(response);
   return { sequence: newest?.EntityEventSequence ?? 0 };
 };
 
@@ -67,7 +88,7 @@ const runMetadataValid = (metadata: ParsedMetadata): ScenarioResult => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
 
-  const entityType = getEntityType(metadata, 'EntityEvent');
+  const entityType = getEntityType(metadata, ENTITY_EVENT);
 
   assertions.push({
     description: 'EntityEvent entity type exists in metadata',
@@ -138,11 +159,13 @@ const runMetadataValid = (metadata: ParsedMetadata): ScenarioResult => {
 };
 
 /** Validates POST/PATCH/DELETE to /EntityEvent are rejected. */
-const runReadOnlyEnforced = async (serverUrl: string, authToken: string): Promise<ScenarioResult> => {
+const runReadOnlyEnforced = async (serverUrl: string, authToken: string, metadata: ParsedMetadata): Promise<ScenarioResult> => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
-  const url = buildResourceUrl(serverUrl, 'EntityEvent');
-  const keyUrl = `${url}('1')`;
+  const url = buildResourceUrl(serverUrl, ENTITY_EVENT);
+  // The key is written from its type in the server's metadata: EntityEvent(1) for a numeric key.
+  const keyType = keyTypeOf(getEntityType(metadata, ENTITY_EVENT)) ?? ENTITY_EVENT_KEY_TYPE_IN_SPEC;
+  const keyUrl = buildResourceUrl(serverUrl, ENTITY_EVENT, READ_ONLY_PROBE_KEY, keyType);
 
   // POST
   const postResponse = await odataRequest({ method: 'POST', url, body: {}, authToken });
@@ -186,14 +209,14 @@ const runEventStructure = async (
   const start = Date.now();
   const assertions: TestAssertion[] = [];
 
-  const url = `${buildResourceUrl(serverUrl, 'EntityEvent')}?$top=${maxEvents}&$orderby=EntityEventSequence asc`;
+  const url = `${buildResourceUrl(serverUrl, ENTITY_EVENT)}?$top=${maxEvents}&$orderby=EntityEventSequence asc`;
   const response = await odataRequest({ method: 'GET', url, authToken });
 
   assertions.push(validateStatusCode(response, [200]));
   assertions.push(validateODataVersionHeader(response));
   assertions.push(validateJsonResponse(response));
 
-  const events = parseEntityEvents(response.body);
+  const events = parseEntityEvents(response);
 
   assertions.push({
     description: 'Response contains EntityEvent records',
@@ -211,7 +234,7 @@ const runEventStructure = async (
     if (typeof event.ResourceRecordKey !== 'string' || event.ResourceRecordKey.length === 0) {
       structureErrors++;
     }
-    if (typeof event.EntityEventSequence !== 'number' || !Number.isFinite(event.EntityEventSequence)) {
+    if (!isSequence(event.EntityEventSequence)) {
       structureErrors++;
     }
   }
@@ -247,7 +270,7 @@ const runSequenceMonotonic = (events: ReadonlyArray<EntityEventRecord>): Scenari
   let violations = 0;
   let firstViolationIndex = -1;
   for (let i = 0; i < events.length - 1; i++) {
-    if (events[i].EntityEventSequence >= events[i + 1].EntityEventSequence) {
+    if (compareSequences(events[i].EntityEventSequence, events[i + 1].EntityEventSequence) >= 0) {
       violations++;
       if (firstViolationIndex < 0) firstViolationIndex = i;
     }
@@ -283,14 +306,14 @@ const runQueryFilter = async (serverUrl: string, authToken: string, events: Read
   }
   const targetResource = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
 
-  const filter = encodeURIComponent(`ResourceName eq '${targetResource}'`);
-  const url = `${buildResourceUrl(serverUrl, 'EntityEvent')}?$filter=${filter}&$top=100`;
+  const filter = encodeURIComponent(`ResourceName eq ${stringLiteral(targetResource)}`);
+  const url = `${buildResourceUrl(serverUrl, ENTITY_EVENT)}?$filter=${filter}&$top=100`;
   const response = await odataRequest({ method: 'GET', url, authToken });
 
   assertions.push(validateStatusCode(response, [200]));
   assertions.push(validateJsonResponse(response));
 
-  const filtered = parseEntityEvents(response.body);
+  const filtered = parseEntityEvents(response);
   const allMatch = filtered.every(e => e.ResourceName === targetResource);
   const mismatchCount = filtered.filter(e => e.ResourceName !== targetResource).length;
 
@@ -308,14 +331,14 @@ const runQueryFilter = async (serverUrl: string, authToken: string, events: Read
 const runQueryOrderbyTopSkip = async (serverUrl: string, authToken: string): Promise<ScenarioResult> => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
-  const base = buildResourceUrl(serverUrl, 'EntityEvent');
+  const base = buildResourceUrl(serverUrl, ENTITY_EVENT);
 
   // $orderby desc + $top
   const descUrl = `${base}?$orderby=EntityEventSequence desc&$top=5`;
   const descResponse = await odataRequest({ method: 'GET', url: descUrl, authToken });
   assertions.push(validateStatusCode(descResponse, [200]));
 
-  const descEvents = parseEntityEvents(descResponse.body);
+  const descEvents = parseEntityEvents(descResponse);
   assertions.push({
     description: '$top=5 returns at most 5 records',
     status: descEvents.length <= 5 ? 'pass' : 'fail',
@@ -325,7 +348,9 @@ const runQueryOrderbyTopSkip = async (serverUrl: string, authToken: string): Pro
 
   // Check descending order
   if (descEvents.length >= 2) {
-    const isDescending = descEvents.every((e, i) => i === 0 || e.EntityEventSequence <= descEvents[i - 1].EntityEventSequence);
+    const isDescending = descEvents.every(
+      (e, i) => i === 0 || compareSequences(e.EntityEventSequence, descEvents[i - 1].EntityEventSequence) <= 0
+    );
     assertions.push({
       description: 'Results are in descending sequence order',
       status: isDescending ? 'pass' : 'fail',
@@ -339,7 +364,7 @@ const runQueryOrderbyTopSkip = async (serverUrl: string, authToken: string): Pro
   const skipResponse = await odataRequest({ method: 'GET', url: skipUrl, authToken });
   assertions.push(validateStatusCode(skipResponse, [200]));
 
-  const skipEvents = parseEntityEvents(skipResponse.body);
+  const skipEvents = parseEntityEvents(skipResponse);
   assertions.push({
     description: '$skip=1 skips the first record',
     status: skipEvents.length <= 2 ? 'pass' : 'fail',
@@ -355,7 +380,7 @@ const runQueryCount = async (serverUrl: string, authToken: string): Promise<Scen
   const start = Date.now();
   const assertions: TestAssertion[] = [];
 
-  const url = `${buildResourceUrl(serverUrl, 'EntityEvent')}?$count=true&$top=1`;
+  const url = `${buildResourceUrl(serverUrl, ENTITY_EVENT)}?$count=true&$top=1`;
   const response = await odataRequest({ method: 'GET', url, authToken });
 
   assertions.push(validateStatusCode(response, [200]));
@@ -403,7 +428,7 @@ const runIncrementalSync = async (
   }
   const highWaterMark = baseline.sequence;
 
-  const base = buildResourceUrl(serverUrl, 'EntityEvent');
+  const base = buildResourceUrl(serverUrl, ENTITY_EVENT);
   const filterExpr = encodeURIComponent(`EntityEventSequence gt ${highWaterMark}`);
   const queryUrl = `${base}?$filter=${filterExpr}&$orderby=EntityEventSequence asc&$top=100`;
 
@@ -423,16 +448,16 @@ const runIncrementalSync = async (
 
       const response = await odataRequest({ method: 'GET', url: queryUrl, authToken });
       if (response.status === 200) {
-        const newEvents = parseEntityEvents(response.body);
+        const newEvents = parseEntityEvents(response);
         if (newEvents.length > 0) {
           onProgress?.(`${newEvents.length} new event${newEvents.length === 1 ? '' : 's'} detected!`);
           newEventCount = newEvents.length;
-          const allHigher = newEvents.every(e => e.EntityEventSequence > highWaterMark);
+          const allHigher = newEvents.every(e => compareSequences(e.EntityEventSequence, highWaterMark) > 0);
           assertions.push({
             description: 'New events have sequences greater than high water mark',
             status: allHigher ? 'pass' : 'fail',
             expected: `> ${highWaterMark}`,
-            actual: `${newEvents.length} events, min sequence ${Math.min(...newEvents.map(e => e.EntityEventSequence))}`
+            actual: `${newEvents.length} events, min sequence ${minSequence(newEvents.map(e => e.EntityEventSequence))}`
           });
           found = true;
           break;
@@ -453,7 +478,7 @@ const runIncrementalSync = async (
     const response = await odataRequest({ method: 'GET', url: queryUrl, authToken });
     assertions.push(validateStatusCode(response, [200]));
 
-    const newEvents = parseEntityEvents(response.body);
+    const newEvents = parseEntityEvents(response);
     newEventCount = newEvents.length;
 
     assertions.push({
@@ -464,12 +489,12 @@ const runIncrementalSync = async (
     });
 
     if (newEvents.length > 0) {
-      const allHigher = newEvents.every(e => e.EntityEventSequence > highWaterMark);
+      const allHigher = newEvents.every(e => compareSequences(e.EntityEventSequence, highWaterMark) > 0);
       assertions.push({
         description: 'New event sequences > high water mark',
         status: allHigher ? 'pass' : 'fail',
         expected: `> ${highWaterMark}`,
-        actual: `min: ${Math.min(...newEvents.map(e => e.EntityEventSequence))}`
+        actual: `min: ${minSequence(newEvents.map(e => e.EntityEventSequence))}`
       });
     }
   }
@@ -491,11 +516,11 @@ const runCreateTriggersEvent = async (
   writableResource: string,
   payload: Record<string, unknown>,
   entityType: EntityType
-): Promise<{ readonly result: ScenarioResult; readonly createdKey: string | undefined; readonly sequence: number }> => {
+): Promise<{ readonly result: ScenarioResult; readonly createdKey: string | undefined; readonly sequence: EntityEventSequenceValue }> => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
   let createdKey: string | undefined;
-  let sequence = 0;
+  let sequence: EntityEventSequenceValue = 0;
 
   // POST to canary resource
   const url = buildResourceUrl(serverUrl, writableResource);
@@ -511,15 +536,16 @@ const runCreateTriggersEvent = async (
 
   // Extract key from response
   if (response.status === 201 || response.status === 204) {
-    const body = response.body as Record<string, unknown> | null;
+    // The key is read from the text the server sent, so a numeric key above 2^53 keeps every digit.
+    const body = exactBody(response) as Record<string, unknown> | null;
     const keyField = entityType.keyProperties[0];
-    if (body && keyField) {
-      createdKey = String(body[keyField]);
+    const fromBody = body && typeof body === 'object' && keyField ? body[keyField] : undefined;
+    if (fromBody !== undefined && fromBody !== null) {
+      createdKey = String(fromBody);
     }
-    // Fallback: extract from Location header
+    // Fallback: the key in the Location header, which a server may write quoted or bare
     if (!createdKey && response.headers.location) {
-      const match = response.headers.location.match(/\('([^']+)'\)/);
-      createdKey = match?.[1];
+      createdKey = parseKeyFromUrl(response.headers.location);
     }
   }
 
@@ -544,17 +570,19 @@ const runCreateTriggersEvent = async (
   });
 
   // Query EntityEvent for the new entry
-  const filter = encodeURIComponent(`ResourceName eq '${writableResource}' and ResourceRecordKey eq '${createdKey}'`);
-  const eeUrl = `${buildResourceUrl(serverUrl, 'EntityEvent')}?$filter=${filter}&$orderby=EntityEventSequence desc&$top=1`;
+  const filter = encodeURIComponent(
+    `ResourceName eq ${stringLiteral(writableResource)} and ResourceRecordKey eq ${stringLiteral(createdKey)}`
+  );
+  const eeUrl = `${buildResourceUrl(serverUrl, ENTITY_EVENT)}?$filter=${filter}&$orderby=EntityEventSequence desc&$top=1`;
   const eeResponse = await odataRequest({ method: 'GET', url: eeUrl, authToken });
 
   assertions.push(validateStatusCode(eeResponse, [200]));
 
-  const events = parseEntityEvents(eeResponse.body);
+  const events = parseEntityEvents(eeResponse);
   assertions.push({
     description: 'EntityEvent entry found for created record',
     status: events.length > 0 ? 'pass' : 'fail',
-    expected: `EntityEvent for ${writableResource}('${createdKey}')`,
+    expected: `EntityEvent for ${describeEntity(writableResource, createdKey, keyTypeOf(entityType))}`,
     actual: events.length > 0 ? `sequence ${events[0].EntityEventSequence}` : '(no event found)'
   });
 
@@ -574,15 +602,17 @@ const runUpdateTriggersEvent = async (
   serverUrl: string,
   authToken: string,
   writableResource: string,
+  entityType: EntityType,
   key: string,
-  previousSequence: number
-): Promise<{ readonly result: ScenarioResult; readonly sequence: number }> => {
+  previousSequence: EntityEventSequenceValue
+): Promise<{ readonly result: ScenarioResult; readonly sequence: EntityEventSequenceValue }> => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
   let sequence = previousSequence;
 
   // PATCH the canary record with a minimal update
-  const url = buildResourceUrl(serverUrl, writableResource, key);
+  const keyType = keyTypeOf(entityType);
+  const url = buildResourceUrl(serverUrl, writableResource, key, keyType);
   const response = await odataRequest({
     method: 'PATCH',
     url,
@@ -594,16 +624,16 @@ const runUpdateTriggersEvent = async (
   assertions.push(validateStatusCode(response, [200, 204]));
 
   // Query EntityEvent
-  const filter = encodeURIComponent(`ResourceName eq '${writableResource}' and ResourceRecordKey eq '${key}'`);
-  const eeUrl = `${buildResourceUrl(serverUrl, 'EntityEvent')}?$filter=${filter}&$orderby=EntityEventSequence desc&$top=1`;
+  const filter = encodeURIComponent(`ResourceName eq ${stringLiteral(writableResource)} and ResourceRecordKey eq ${stringLiteral(key)}`);
+  const eeUrl = `${buildResourceUrl(serverUrl, ENTITY_EVENT)}?$filter=${filter}&$orderby=EntityEventSequence desc&$top=1`;
   const eeResponse = await odataRequest({ method: 'GET', url: eeUrl, authToken });
 
-  const events = parseEntityEvents(eeResponse.body);
+  const events = parseEntityEvents(eeResponse);
   if (events.length > 0) {
     sequence = events[0].EntityEventSequence;
     assertions.push({
       description: 'Update event has higher sequence than create event',
-      status: sequence > previousSequence ? 'pass' : 'fail',
+      status: compareSequences(sequence, previousSequence) > 0 ? 'pass' : 'fail',
       expected: `> ${previousSequence}`,
       actual: String(sequence)
     });
@@ -611,7 +641,7 @@ const runUpdateTriggersEvent = async (
     assertions.push({
       description: 'EntityEvent entry found for updated record',
       status: 'fail',
-      expected: `EntityEvent for ${writableResource}('${key}')`,
+      expected: `EntityEvent for ${describeEntity(writableResource, key, keyType)}`,
       actual: '(no event found)'
     });
   }
@@ -624,29 +654,31 @@ const runDeleteTriggersEvent = async (
   serverUrl: string,
   authToken: string,
   writableResource: string,
+  entityType: EntityType,
   key: string,
-  previousSequence: number
+  previousSequence: EntityEventSequenceValue
 ): Promise<ScenarioResult> => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
 
   // DELETE the canary record
-  const url = buildResourceUrl(serverUrl, writableResource, key);
+  const keyType = keyTypeOf(entityType);
+  const url = buildResourceUrl(serverUrl, writableResource, key, keyType);
   const response = await odataRequest({ method: 'DELETE', url, authToken });
 
   assertions.push(validateStatusCode(response, [204]));
 
   // Query EntityEvent
-  const filter = encodeURIComponent(`ResourceName eq '${writableResource}' and ResourceRecordKey eq '${key}'`);
-  const eeUrl = `${buildResourceUrl(serverUrl, 'EntityEvent')}?$filter=${filter}&$orderby=EntityEventSequence desc&$top=1`;
+  const filter = encodeURIComponent(`ResourceName eq ${stringLiteral(writableResource)} and ResourceRecordKey eq ${stringLiteral(key)}`);
+  const eeUrl = `${buildResourceUrl(serverUrl, ENTITY_EVENT)}?$filter=${filter}&$orderby=EntityEventSequence desc&$top=1`;
   const eeResponse = await odataRequest({ method: 'GET', url: eeUrl, authToken });
 
-  const events = parseEntityEvents(eeResponse.body);
+  const events = parseEntityEvents(eeResponse);
   if (events.length > 0) {
     const sequence = events[0].EntityEventSequence;
     assertions.push({
       description: 'Delete event has higher sequence than update event',
-      status: sequence > previousSequence ? 'pass' : 'fail',
+      status: compareSequences(sequence, previousSequence) > 0 ? 'pass' : 'fail',
       expected: `> ${previousSequence}`,
       actual: String(sequence)
     });
@@ -654,7 +686,7 @@ const runDeleteTriggersEvent = async (
     assertions.push({
       description: 'EntityEvent entry found for deleted record',
       status: 'fail',
-      expected: `EntityEvent for ${writableResource}('${key}')`,
+      expected: `EntityEvent for ${describeEntity(writableResource, key, keyType)}`,
       actual: '(no event found)'
     });
   }
@@ -703,7 +735,7 @@ export const runAllEntityEventScenarios = async (
   scenarios.push(runMetadataValid(metadata));
 
   // 2. Read-only enforcement
-  scenarios.push(await runReadOnlyEnforced(config.serverUrl, authToken));
+  scenarios.push(await runReadOnlyEnforced(config.serverUrl, authToken, metadata));
 
   // 3. Event structure (also captures events for later use)
   const { result: structureResult, events } = await runEventStructure(config.serverUrl, authToken, config.maxEvents);
@@ -748,6 +780,7 @@ export const runAllEntityEventScenarios = async (
         config.serverUrl,
         authToken,
         config.writableResource,
+        writableEntityType,
         createResult.createdKey,
         createResult.sequence
       );
@@ -755,7 +788,14 @@ export const runAllEntityEventScenarios = async (
 
       // 10. Delete triggers event
       scenarios.push(
-        await runDeleteTriggersEvent(config.serverUrl, authToken, config.writableResource, createResult.createdKey, updateResult.sequence)
+        await runDeleteTriggersEvent(
+          config.serverUrl,
+          authToken,
+          config.writableResource,
+          writableEntityType,
+          createResult.createdKey,
+          updateResult.sequence
+        )
       );
     }
   }
@@ -776,7 +816,7 @@ export const runAllEntityEventScenarios = async (
 
   return {
     serverUrl: config.serverUrl,
-    resource: 'EntityEvent',
+    resource: ENTITY_EVENT,
     timestamp: new Date().toISOString(),
     scenarios,
     summary: {

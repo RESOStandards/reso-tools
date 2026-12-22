@@ -22,6 +22,26 @@
 - **`ask` and `shell` find the Assistant at its own address**, `https://assistant.reso.org/api`, with nothing to set.
   `--origin` or `RESO_ASSISTANT_ORIGIN` still points them elsewhere, such as a local Assistant.
 
+### Numeric keys are written without quotes, and Int64 values stay exact
+
+- **Every key is written from its type in the server's metadata.** A numeric key is never quoted: `EntityEvent(123)`,
+  `ListingKeyNumeric in (1,2,3)`. A string key is in single quotes, with any single quote inside it doubled. Before,
+  every key was quoted whatever its type. This applies to the Web API Core fetch-by-key and navigation property path
+  checks, the EntityEvent read-only, record and canary checks, Add/Edit updates and deletes, and the MCP server's
+  update and delete tools.
+- **`Edm.Int64` values above 2^53 are no longer rounded.** EntityEvent sequences and key values are read from the text
+  the server sent, and sequences are compared as integers of any size. The servers are not asked to change how they
+  write numbers: no request carries `IEEE754Compatible=true`.
+- **A key value that is not a valid literal of its type** is still written as the metadata declares the key, and the
+  check that sent it says so.
+- **reso-client** adds `formatKeyLiteral`, `keyLiteralText`, `keyListText`, `formatKeyPredicate`, `isValidKeyLiteral`,
+  `parseKeyFromUrl` and `parseJsonExact`. `.key()` and `.compoundKey()` take the key's Edm type as an optional
+  argument, and the CRUD helpers take it as `keyType`. With no type a key is written in quotes, as before.
+- **The EntityEvent report's `sequenceRange`** gives a sequence above 2^53 as its digits in a string, since JSON
+  numbers at that size are rounded by most readers. Smaller sequences are numbers, as before.
+- **The EntityEvent mock server** follows the same rule: `EntityEventSequence` is `Edm.Int64`, a quoted value for it
+  is answered 400, and its sequences start above 2^53.
+
 ### Variations: a warning when a met suggestion's related element is missing
 
 - Some suggested mappings name a related element as well as the suggested one, such as `PropertySubType = Farm`

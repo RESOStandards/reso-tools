@@ -1,6 +1,12 @@
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { resetStore, seedEntityEvents } from '../src/entity-event/mock/handlers.js';
+import {
+  FIRST_SEQUENCE,
+  getEntityEventKeyRequests,
+  resetStore,
+  seedEntityEvents,
+  setNextSequence
+} from '../src/entity-event/mock/handlers.js';
 import { startMockEntityEventServer, stopMockEntityEventServer } from '../src/entity-event/mock/server.js';
 import { runAllEntityEventScenarios } from '../src/entity-event/test-runner.js';
 import type { EntityEventConfig } from '../src/entity-event/types.js';
@@ -137,8 +143,8 @@ describe('observe mode', () => {
 
     expect(report.dataValidation.totalEvents).toBe(2);
     expect(report.dataValidation.uniqueResources).toContain('Property');
-    expect(report.dataValidation.sequenceRange).toBeTruthy();
-    expect(report.dataValidation.sequenceRange!.min).toBeLessThanOrEqual(report.dataValidation.sequenceRange!.max);
+    // The mock's sequences start above 2^53, so the range is their exact digits.
+    expect(report.dataValidation.sequenceRange).toEqual({ min: String(FIRST_SEQUENCE), max: String(FIRST_SEQUENCE + 1n) });
   });
 });
 
@@ -204,7 +210,102 @@ describe('incremental-sync on a log longer than maxEvents', () => {
     const sync = report.scenarios.find(s => s.scenario === 'incremental-sync');
     expect(sync?.passed).toBe(true);
     const above = sync?.assertions.find(a => a.description === 'New event sequences > high water mark');
-    expect(above?.expected).toBe('> 30');
-    expect(above?.actual).toBe('min: 31');
+    // The 30th seeded event is the baseline and the canary's first event is the one after it, digit for digit.
+    expect(above?.expected).toBe(`> ${FIRST_SEQUENCE + 29n}`);
+    expect(above?.actual).toBe(`min: ${FIRST_SEQUENCE + 30n}`);
+  });
+});
+
+// EntityEventSequence is the key of EntityEvent and is Edm.Int64. The mock follows its metadata: a quoted key is
+// answered 400, and its sequences start above 2^53, where a JavaScript number no longer holds an integer exactly.
+describe('a numeric key is never quoted', () => {
+  const get = (path: string): Promise<Response> => fetch(`${serverUrl}${path}`, { headers: { Authorization: 'Bearer test-token' } });
+
+  it('the mock answers 400 for a quoted EntityEventSequence and 200 for a bare one', async () => {
+    seedEntityEvents([{ ResourceName: 'Property', ResourceRecordKey: 'p1' }]);
+
+    expect((await get(`/EntityEvent('${FIRST_SEQUENCE}')`)).status).toBe(400);
+
+    const bare = await get(`/EntityEvent(${FIRST_SEQUENCE})`);
+    expect(bare.status).toBe(200);
+    // Every digit is on the wire, as a JSON number.
+    expect(await bare.text()).toContain(`"EntityEventSequence":${FIRST_SEQUENCE}`);
+  });
+
+  it('the mock answers 400 for a quoted EntityEventSequence in a filter', async () => {
+    seedEntityEvents([{ ResourceName: 'Property', ResourceRecordKey: 'p1' }]);
+    const filter = (expression: string): string => `/EntityEvent?$filter=${encodeURIComponent(expression)}`;
+
+    expect((await get(filter(`EntityEventSequence gt '${FIRST_SEQUENCE - 1n}'`))).status).toBe(400);
+    expect((await get(filter(`EntityEventSequence gt ${FIRST_SEQUENCE - 1n}`))).status).toBe(200);
+  });
+
+  it('the read-only checks address EntityEvent by a bare key', async () => {
+    seedEntityEvents([{ ResourceName: 'Property', ResourceRecordKey: 'p1' }]);
+
+    const report = await runAllEntityEventScenarios(makeConfig());
+
+    expect(report.scenarios.find(s => s.scenario === 'read-only-enforced')?.passed).toBe(true);
+    expect(getEntityEventKeyRequests()).toEqual(['PATCH /EntityEvent(1)', 'DELETE /EntityEvent(1)']);
+  });
+});
+
+describe('sequences above 2^53 stay exact', () => {
+  it('passes every scenario in full mode against sequences a number cannot hold', async () => {
+    seedEntityEvents([
+      { ResourceName: 'Property', ResourceRecordKey: 'p1' },
+      { ResourceName: 'Property', ResourceRecordKey: 'p2' },
+      { ResourceName: 'Member', ResourceRecordKey: 'm1' }
+    ]);
+
+    const report = await runAllEntityEventScenarios(makeConfig({ mode: 'full', payloadsDir: `${import.meta.dirname}/../sample-payloads` }));
+
+    expect(report.scenarios.filter(s => !s.passed).map(s => s.scenario)).toEqual([]);
+    expect(report.summary.failed).toBe(0);
+  });
+
+  it('reports the update and delete events by the sequences the server sent', async () => {
+    const report = await runAllEntityEventScenarios(makeConfig({ mode: 'full', payloadsDir: `${import.meta.dirname}/../sample-payloads` }));
+
+    // Create, update and delete are the first three events of an empty log.
+    const higher = (scenario: string): { expected?: string; actual?: string } | undefined =>
+      report.scenarios.find(s => s.scenario === scenario)?.assertions.find(a => a.description.includes('has higher sequence'));
+    expect(higher('update-triggers-event')).toMatchObject({ expected: `> ${FIRST_SEQUENCE}`, actual: String(FIRST_SEQUENCE + 1n) });
+    expect(higher('delete-triggers-event')).toMatchObject({ expected: `> ${FIRST_SEQUENCE + 1n}`, actual: String(FIRST_SEQUENCE + 2n) });
+  });
+
+  it('tells two sequences next to each other apart where a number rounds both to the same value', async () => {
+    // Above 2^54 a JavaScript number holds only every fourth integer: these two both read as 18014398509481984.
+    const first = 18014398509481985n;
+    expect(Number(first)).toBe(Number(first + 1n));
+    setNextSequence(first);
+    seedEntityEvents([
+      { ResourceName: 'Property', ResourceRecordKey: 'p1' },
+      { ResourceName: 'Property', ResourceRecordKey: 'p2' }
+    ]);
+
+    const report = await runAllEntityEventScenarios(makeConfig());
+
+    const monotonic = report.scenarios.find(s => s.scenario === 'sequence-monotonic');
+    expect(monotonic?.passed).toBe(true);
+    expect(monotonic?.assertions[0].actual).toBe('2 events in order');
+    expect(report.dataValidation.sequenceRange).toEqual({ min: String(first), max: String(first + 1n) });
+  });
+
+  it('asks for new events above the exact newest sequence', async () => {
+    // The newest sequence is odd and above 2^53: a number rounds it to a neighbor, and a filter built from that
+    // would ask about a value the server never sent.
+    seedEntityEvents(Array.from({ length: 3 }, (_, i) => ({ ResourceName: 'Property', ResourceRecordKey: `seed-${i + 1}` })));
+    const newest = FIRST_SEQUENCE + 2n;
+    expect(String(Number(newest))).not.toBe(String(newest));
+
+    const report = await runAllEntityEventScenarios(makeConfig({ mode: 'full', payloadsDir: `${import.meta.dirname}/../sample-payloads` }));
+
+    const above = report.scenarios
+      .find(s => s.scenario === 'incremental-sync')
+      ?.assertions.find(a => a.description === 'New event sequences > high water mark');
+    expect(above?.status).toBe('pass');
+    expect(above?.expected).toBe(`> ${newest}`);
+    expect(above?.actual).toBe(`min: ${newest + 1n}`);
   });
 });

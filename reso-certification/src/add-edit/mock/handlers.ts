@@ -5,17 +5,25 @@
  * trigger 400 validation errors (matching the spec's known-bad payload convention).
  */
 import { randomUUID } from 'node:crypto';
+import { formatKeyPredicate, parseKeyFromUrl } from '@reso-standards/reso-client';
 import type { Request, Response } from 'express';
 import type { AddEditMockBehavior } from '../../test-runner/types.js';
 
 /** In-memory store for created/updated records, keyed by record ID. */
 const store = new Map<string, Record<string, unknown>>();
 
+/**
+ * The type of the mock's key. Its records are keyed by ListingKey, which the mock fills with a UUID as text,
+ * so the key is a string and is written in single quotes.
+ */
+const MOCK_KEY_TYPE = 'Edm.String';
+
 /** Extracts the OData key from a URL path like `/Property('12345')`. Returns undefined if no key is present. */
-const extractKey = (path: string): string | undefined => {
-  const match = path.match(/\('([^']+)'\)/);
-  return match?.[1];
-};
+const extractKey = (path: string): string | undefined => parseKeyFromUrl(path);
+
+/** A record's URL, with its key written as the key's type requires. */
+const recordUrl = (port: number, resource: string, key: string): string =>
+  `http://localhost:${port}/${resource}${formatKeyPredicate(key, MOCK_KEY_TYPE)}`;
 
 /** Generates a weak ETag from the current timestamp, base64-encoded. */
 const generateEtag = (): string => `W/"${Buffer.from(new Date().toISOString()).toString('base64')}"`;
@@ -81,7 +89,7 @@ export const handleCreate =
     store.set(key, record);
 
     const port = req.socket.localPort ?? 8800;
-    const locationUrl = `http://localhost:${port}/${resource}('${key}')`;
+    const locationUrl = recordUrl(port, resource, key);
 
     res.set({ ...successHeaders(behavior, key), Location: locationUrl });
 
@@ -136,7 +144,7 @@ export const handleUpdate =
     if (!behavior.getReturnsStaleRecord) store.set(key, record);
 
     const port = req.socket.localPort ?? 8800;
-    const locationUrl = `http://localhost:${port}/${resource}('${key}')`;
+    const locationUrl = recordUrl(port, resource, key);
 
     const minimal = prefer?.includes('return=minimal') || behavior.minimalOnly;
     res.set({
@@ -192,7 +200,7 @@ export const handleGet =
 
     const record = store.get(key)!;
     const port = req.socket.localPort ?? 8800;
-    const locationUrl = `http://localhost:${port}/${resource}('${key}')`;
+    const locationUrl = recordUrl(port, resource, key);
 
     res.set('OData-Version', '4.01');
     res.status(200).json({

@@ -177,6 +177,29 @@ const url2 = buildUri("http://localhost:8080", "OrderItem")
 
 Supported query options: `$select`, `$filter`, `$orderby`, `$top`, `$skip`, `$count`, `$expand`, `$search`, `$compute`, `$format`.
 
+#### Keys follow their type
+
+How a key is written depends on the Edm type its property has in the server's `$metadata`. A numeric key is never quoted. A string key is in single quotes, with any single quote inside it doubled. Pass the type as the second argument:
+
+```typescript
+buildUri(base, "EntityEvent").key("16306586587758593", "Edm.Int64").build();
+// http://localhost:8080/EntityEvent(16306586587758593)
+
+buildUri(base, "Property").key("O'Brien", "Edm.String").build();
+// http://localhost:8080/Property('O''Brien')
+
+buildUri(base, "OrderItem")
+  .compoundKey({ OrderId: "7", ItemId: "I1" }, { OrderId: "Edm.Int32", ItemId: "Edm.String" })
+  .build();
+// http://localhost:8080/OrderItem(OrderId=7,ItemId='I1')
+```
+
+With no type the key is written in quotes. The same rule is available by itself: `formatKeyLiteral(value, edmType)` gives the percent-encoded literal, `keyLiteralText(value, edmType)` the literal for a `$filter` that is encoded as a whole, `keyListText(values, edmType)` a list for the `in` operator, and `isValidKeyLiteral(value, edmType)` says whether a value is a valid literal of the type. `parseKeyFromUrl(url)` reads the key from an entity URL a server wrote, quoted or bare. The CRUD helpers take the type as `keyType` in their options.
+
+#### Integers above 2^53
+
+`JSON.parse` rounds an integer above 2^53: `16306586587758593` is read as `16306586587758592`. `parseJsonExact(response.rawBody)` parses the same text and returns such an integer as a bigint with every digit, so an Edm.Int64 key or sequence is the value the server sent. Every other value is what `JSON.parse` returns.
+
 ### CRUD Helpers
 
 High-level functions that compose the URI builder and HTTP client.

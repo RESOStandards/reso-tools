@@ -9,7 +9,7 @@
 
 import { type EnumRepresentation, isDeadlineError } from '@reso-standards/reso-client';
 import type { CsdlEnumType } from '@reso-standards/reso-metadata-utils';
-import { type ODataRequester, buildResourceUrl, webRequester } from '../test-runner/index.js';
+import { type ODataRequester, buildResourceUrl, exactRecords, keyTypeOf, webRequester } from '../test-runner/index.js';
 import type { EntityType } from '../test-runner/types.js';
 import { extractNextLink } from './assertions.js';
 import { type DeclaredType, declaredTypesOf } from './declared-types.js';
@@ -31,7 +31,11 @@ import type { StandardMap } from './standard-map.js';
 export interface TestParams {
   readonly resource: string;
   readonly keyField: string;
+  /** A sampled key value, exact: every digit the server sent, also for an Edm.Int64 above 2^53. */
   readonly keyValue: string;
+  /** The Edm type the key property has in the server's metadata. A request by key writes the key from it: a
+   *  numeric key without quotes, a string key in single quotes. Absent only when the resource has no key. */
+  readonly keyType?: string;
   /** Optional OriginatingSystemName / OriginatingSystemID scope. When set, every resource-data filter query is
    *  AND-scoped to it (mirrors the DD replication `prepareFilterExpression`), so a multi-tenant provider is
    *  certified against the recipient org's own rows rather than reading "from the top". OSN takes precedence
@@ -318,6 +322,9 @@ export interface SampledRecords {
    *  in under SAMPLE_TOP. Anything else is conservatively incomplete, because this drives the `ne`/`gt`/`lt`
    *  empty-verdict's pass-vs-skip split and a false "complete" would let a `ne` false-PASS through. */
   readonly complete: boolean;
+  /** The first sampled record's key property values, exact: read from the text the server sent, so an integer
+   *  above 2^53 keeps every digit. For writing a request by key; the sample's records are unchanged. */
+  readonly firstRecordExact?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -395,7 +402,8 @@ const sampleRecords = async (firstUrl: string, authToken: string, requester: ODa
     records: sampled,
     pagesFetched,
     stopReason,
-    complete: stopReason === 'exhausted'
+    complete: stopReason === 'exhausted',
+    firstRecordExact: exactRecords(first)[0]
   };
 };
 
@@ -657,6 +665,7 @@ export const resolveTestParams = async (
       skippedTypes: [NO_KEY_DECLARED]
     };
   }
+  const keyType = keyTypeOf(entityType);
   const skippedTypes: string[] = [];
 
   // Resource-aware OriginatingSystem (OSN/OSID) scope: apply the recipient-org filter ONLY when this resource's
@@ -693,6 +702,7 @@ export const resolveTestParams = async (
       resource,
       keyField,
       keyValue: '',
+      keyType,
       enumMode,
       integerValueHigh: 2147483647,
       sampleComplete,
@@ -702,7 +712,9 @@ export const resolveTestParams = async (
     };
   }
 
-  const keyValue = String(records[0][keyField] ?? '');
+  // The key value a request by key will name. Read from the text the server sent, so a numeric key above 2^53
+  // is the value the server has and not the number it rounds to.
+  const keyValue = String(sample.firstRecordExact?.[keyField] ?? records[0][keyField] ?? '');
   const declaredTypes = declaredTypesOf(entityType.properties, records, enumTypes);
 
   // Categorize fields by type
@@ -852,6 +864,7 @@ export const resolveTestParams = async (
     resource,
     keyField,
     keyValue,
+    keyType,
     enumMode,
     ...osParams,
     integerField,
