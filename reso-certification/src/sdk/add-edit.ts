@@ -7,6 +7,7 @@ import { type Payloads, payloadSourceProblems, providedPayloadProblems } from '.
 import { readPayloads } from '../add-edit/test-runner.js';
 import {
   buildResourceUrl,
+  exactRecords,
   fetchMetadata,
   getEntityType,
   loadMetadataFromFile,
@@ -155,7 +156,9 @@ const sampleRecords = (_config: AddEditConfig): PipelineStep<AddEditContext> => 
       };
     }
 
-    const keys = records.map(r => String(r[keyField]));
+    // Keys are read from the text the server sent, so a numeric key above 2^53 keeps every digit.
+    const exact = exactRecords(response);
+    const keys = records.map((r, i) => String((exact.length === records.length ? exact[i] : r)[keyField]));
 
     return {
       context: { ...ctx, sampleKeys: keys, sampleRecords: records },

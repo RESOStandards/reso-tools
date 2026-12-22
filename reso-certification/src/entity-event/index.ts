@@ -14,6 +14,7 @@ export type {
   EntityEventMode,
   EntityEventScenarioName,
   EntityEventRecord,
+  EntityEventSequenceValue,
   DataValidationResult,
   EntityEventTestReport
 } from './types.js';

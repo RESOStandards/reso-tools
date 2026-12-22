@@ -46,8 +46,9 @@ const recordRequests = (): ReadonlyArray<RecordedCall> => {
   return calls;
 };
 
-/** The data request, skipping any token exchange the client may make first. */
-const dataCall = (calls: ReadonlyArray<RecordedCall>): RecordedCall | undefined => calls.find(c => !c.url.includes('/oauth/token'));
+/** The data request, skipping any token exchange the client may make first and the metadata read a write by key makes. */
+const dataCall = (calls: ReadonlyArray<RecordedCall>): RecordedCall | undefined =>
+  calls.find(c => !c.url.includes('/oauth/token') && !c.url.includes('$metadata') && !c.url.includes('%24metadata'));
 
 beforeEach(() => {
   vi.stubEnv(ENV_AUTH_TOKEN, 'test-token');
@@ -195,6 +196,58 @@ describe('the write verbs and URL shapes are unchanged by the switch', () => {
     const deleteCalls = recordRequests();
     await handlers.delete({ url: SERVER, resource: 'Property', key: KEY });
     expect(decodeURIComponent(dataCall(deleteCalls)?.url ?? '')).toContain(`Property('${KEY}')`);
+  });
+});
+
+describe('a write by key names its record by the key type in the metadata', () => {
+  const edmx = (keyType: string): string => `<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="org.reso.metadata" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="Property">
+        <Key><PropertyRef Name="ListingKey"/></Key>
+        <Property Name="ListingKey" Type="${keyType}" Nullable="false"/>
+        <Property Name="ListPrice" Type="Edm.Decimal"/>
+      </EntityType>
+      <EntityContainer Name="Default">
+        <EntitySet Name="Property" EntityType="org.reso.metadata.Property"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>`;
+
+  /** Records every outgoing request, serving metadata that gives the key the type named. */
+  const recordWithMetadata = (keyType: string): ReadonlyArray<RecordedCall> => {
+    const calls: RecordedCall[] = [];
+    vi.stubGlobal('fetch', async (input: unknown, init: Record<string, unknown> = {}) => {
+      const url = String(input);
+      calls.push({ url, method: String(init.method ?? 'GET'), headers: (init.headers ?? {}) as Record<string, string>, body: '' });
+      return decodeURIComponent(url).includes('$metadata')
+        ? new Response(edmx(keyType), { status: 200, headers: { 'content-type': 'application/xml', 'odata-version': '4.01' } })
+        : new Response(null, { status: 204 });
+    });
+    return calls;
+  };
+
+  it('writes a numeric key without quotes on update and delete', async () => {
+    const calls = recordWithMetadata('Edm.Int64');
+
+    await handlers.update({ url: SERVER, resource: 'Property', key: '16306586587758593', record: { ListPrice: 1 } });
+    await handlers.delete({ url: SERVER, resource: 'Property', key: '16306586587758593' });
+
+    const writes = calls.filter(c => c.method !== 'GET');
+    expect(writes.map(c => `${c.method} ${c.url}`)).toEqual([
+      `PATCH ${SERVER}/Property(16306586587758593)`,
+      `DELETE ${SERVER}/Property(16306586587758593)`
+    ]);
+  });
+
+  it('writes a string key in quotes, with a quote inside it doubled', async () => {
+    const calls = recordWithMetadata('Edm.String');
+
+    await handlers.delete({ url: SERVER, resource: 'Property', key: "O'Brien" });
+
+    expect(calls.find(c => c.method === 'DELETE')?.url).toBe(`${SERVER}/Property('O''Brien')`);
   });
 });
 

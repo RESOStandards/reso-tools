@@ -10,6 +10,7 @@ import {
   CURRENT_DD_VERSION,
   fetchMetadata,
   getEntityType,
+  keyTypeOf,
   parseMetadataXml,
   runComplianceTests
 } from '@reso-standards/reso-certification';
@@ -454,6 +455,23 @@ const clientFor = async (url: string, args: AuthArgs): Promise<ODataClient> => {
 
 const writeOk = (status: number): boolean => status >= 200 && status < 300;
 
+/**
+ * The Edm type of a resource's key, read from the server's metadata, so a write by key names its
+ * record the way the server expects: a numeric key without quotes, a string key in single quotes.
+ *
+ * The credential is resolved first and outside the fallback, so the origin binding still refuses a
+ * call before anything is sent. Undefined when the metadata cannot be read or does not declare the
+ * resource; the key is then written in quotes, which is what a string key takes.
+ */
+const keyTypeFor = async (url: string, resource: string, args: AuthArgs): Promise<string | undefined> => {
+  const authToken = await resolveAuthToken(args);
+  try {
+    return keyTypeOf(getEntityType(parseMetadataXml(await fetchMetadata(url, authToken)), resource));
+  } catch {
+    return undefined;
+  }
+};
+
 // ── Create ──
 
 export const handleCreate = async (args: Record<string, unknown>): Promise<HandlerResult> => {
@@ -484,12 +502,13 @@ export const handleUpdate = async (args: Record<string, unknown>): Promise<Handl
     ifMatch?: string;
   };
 
+  const keyType = await keyTypeFor(url, resource, args as AuthArgs);
   const client = await clientFor(url, args as AuthArgs);
 
   // ifMatch is the reason this goes through the SDK's write helper rather than a raw PATCH. Passing
   // the ETag from the record as read turns a blind overwrite into a conditional one, so an edit made
   // by someone else in between is refused instead of silently lost.
-  const response = await updateEntity(client, resource, key, record, isPresent(ifMatch) ? { ifMatch } : undefined);
+  const response = await updateEntity(client, resource, key, record, { keyType, ...(isPresent(ifMatch) ? { ifMatch } : {}) });
 
   if (!writeOk(response.status)) {
     return errorResult(`Server returned HTTP ${response.status}: ${response.rawBody}`);
@@ -508,8 +527,9 @@ export const handleDelete = async (args: Record<string, unknown>): Promise<Handl
     ifMatch?: string;
   };
 
+  const keyType = await keyTypeFor(url, resource, args as AuthArgs);
   const client = await clientFor(url, args as AuthArgs);
-  const response = await deleteEntity(client, resource, key, isPresent(ifMatch) ? { ifMatch } : undefined);
+  const response = await deleteEntity(client, resource, key, { keyType, ...(isPresent(ifMatch) ? { ifMatch } : {}) });
 
   if (!writeOk(response.status)) {
     return errorResult(`Server returned HTTP ${response.status}: ${response.rawBody}`);

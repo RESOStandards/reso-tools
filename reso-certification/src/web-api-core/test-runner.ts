@@ -7,7 +7,14 @@
 
 import { type EnumRepresentation, isDeadlineError } from '@reso-standards/reso-client';
 import { MetadataFetchError, decodeFlagsValue } from '@reso-standards/reso-metadata-utils';
-import { type ODataRequester, type odataRequest, webRequester } from '../test-runner/index.js';
+import {
+  type ODataRequester,
+  buildResourceUrl,
+  exactBody,
+  keyLiteralProblem,
+  type odataRequest,
+  webRequester
+} from '../test-runner/index.js';
 import { fetchMetadataWithVersion } from '../test-runner/metadata.js';
 import {
   type AssertionResult,
@@ -686,7 +693,12 @@ const runOneExpandNav = async (
         requestUrl: query.url
       };
     }
-    const warnings = expandRrkWarnings(records, scenario, navParams);
+    // The same records with every large integer exact, for the reads of a key: an Edm.Int64 key above 2^53 is
+    // compared and requested as the value the server sent. Validation keeps reading `records`.
+    const exactParents = extractRecords(exactBody(response)).filter(
+      (r): r is Record<string, unknown> => r != null && typeof r === 'object'
+    );
+    const warnings = expandRrkWarnings(exactParents.length === records.length ? exactParents : records, scenario, navParams);
     if (!validator) {
       // The expanded-item schema validator could not be built for this run (the provider's metadata did not
       // compile into an expand schema). Per-item validation did NOT run → INDETERMINATE: SKIP, never a
@@ -733,14 +745,16 @@ const runOneExpandNav = async (
         message: `$expand ${nav.name}: no parent key in the $expand response – navigation-property-path leg not exercised (no data)`
       });
     } else {
-      const parentKey = chosenParent[params.keyField];
+      const exactParent = exactParents.length === records.length ? exactParents[records.indexOf(chosenParent)] : undefined;
+      const parentKey = exactParent?.[params.keyField] ?? chosenParent[params.keyField];
       const expandItemCount = parentItemsOf(chosenParent).length;
       // A paged inline expansion can return an empty page for this parent alongside a `{nav}@odata.nextLink`
       // sibling — related entities exist, just not on this page — so count that as has-records too (OData JSON
       // Format §4.5.5). The same tolerance is applied to the nav-path leg below; without it, an empty-first-page
       // server would false-fail the has-records dual.
       const expandHasRecords = expandItemCount > 0 || chosenParent[`${nav.name}@odata.nextLink`] != null;
-      const navPathUrl = `${serverUrl}/${resource}('${encodeURIComponent(String(parentKey))}')/${nav.name}`;
+      // The parent key is written from its type in the server's metadata: bare when numeric, quoted when a string.
+      const navPathUrl = `${buildResourceUrl(serverUrl, resource, String(parentKey), params.keyType)}/${nav.name}`;
       const navResp = await requester.request({ method: 'GET', url: navPathUrl, authToken });
       const navStatus = assertODataResponse(navResp, 200);
       if (navResp.status < 200 || navResp.status >= 300) {
@@ -1900,12 +1914,12 @@ export const runStructuralScenario = async (
       // Skip test requires two requests and comparing results
       const resp1 = await requester.request({ method: 'GET', url: query.url, authToken });
       assertions.push(assertODataResponse(resp1, 200));
-      const records1 = extractRecords(resp1.body);
+      const records1 = extractRecords(exactBody(resp1));
 
       const skipUrl = `${query.url}&$skip=5`;
       const resp2 = await requester.request({ method: 'GET', url: skipUrl, authToken });
       assertions.push(assertODataResponse(resp2, 200));
-      const records2 = extractRecords(resp2.body);
+      const records2 = extractRecords(exactBody(resp2));
 
       const keys1 = new Set(records1.map(r => String(r[params.keyField])));
       const keys2 = new Set(records2.map(r => String(r[params.keyField])));
@@ -1937,11 +1951,16 @@ export const runStructuralScenario = async (
     } else if (assertion === 'fetch-by-key') {
       const response = await requester.request({ method: 'GET', url: query.url, authToken });
       assertions.push(assertODataResponse(response, 200));
-      const body = response.body as Record<string, unknown> | null;
+      // The returned key is read from the text the server sent, so a numeric key above 2^53 compares exactly.
+      const body = exactBody(response) as Record<string, unknown> | null;
+      const returned = body != null && typeof body === 'object' ? body[params.keyField] : undefined;
+      // A sampled key that is not a valid literal of the type the metadata gives it was still written as that type.
+      const problem = keyLiteralProblem(params.keyField, params.keyValue, params.keyType);
+      const note = problem === undefined ? '' : ` (${problem})`;
       assertions.push(
-        body && String(body[params.keyField]) === params.keyValue
-          ? { passed: true, message: `Key ${params.keyField}=${params.keyValue} returned` }
-          : { passed: false, message: `Expected ${params.keyField}=${params.keyValue}, got ${body?.[params.keyField]}` }
+        returned !== undefined && String(returned) === params.keyValue
+          ? { passed: true, message: `Key ${params.keyField}=${params.keyValue} returned${note}` }
+          : { passed: false, message: `Expected ${params.keyField}=${params.keyValue}, got ${returned}${note}` }
       );
     } else if (assertion === 'select') {
       const response = await requester.request({ method: 'GET', url: query.url, authToken });
@@ -2089,7 +2108,8 @@ export const runPagingScenario = async (
           brokePage = true;
           break;
         }
-        const records = extractRecords(resp.body);
+        // Keys are read with every large integer exact, so two Edm.Int64 keys above 2^53 are not taken for one.
+        const records = extractRecords(exactBody(resp));
         for (const r of records) {
           const k = String(r[params.keyField]);
           if (seen.has(k)) dup = true;

@@ -38,6 +38,9 @@ export {
 // Helpers
 export { extractPrimaryKey, stripPrimaryKey, makeSchemaAssertion, buildScenarioResult } from './test-runner/helpers.js';
 
+// Keys: the type from the metadata, exact values from a response
+export { keyTypeOf, exactBody, exactRecords, describeEntity, keyLiteralProblem } from './test-runner/keys.js';
+
 // Edm type validator
 export { validateValueAgainstEdm, validateRecordAgainstMetadata } from './test-runner/edm-validator.js';
 

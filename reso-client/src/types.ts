@@ -154,6 +154,8 @@ export interface WriteOptions {
   readonly ifMatch?: string;
   /** If-None-Match header. Use "*" to only create (prevent update). */
   readonly ifNoneMatch?: string;
+  /** The key property's Edm type in the server's `$metadata`. Decides how the key is written in the URL. */
+  readonly keyType?: string;
 }
 
 // ---------------------------------------------------------------------------

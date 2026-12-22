@@ -4,6 +4,7 @@
 
 import type { ODataClient, ODataResponse, WriteOptions } from '../types.js';
 import { buildUri } from '../uri/builder.js';
+import type { KeyValue } from '../uri/key.js';
 
 /**
  * Replace an existing entity via OData PUT (full replace semantics).
@@ -21,11 +22,11 @@ import { buildUri } from '../uri/builder.js';
 export const replaceEntity = async (
   client: ODataClient,
   resource: string,
-  key: string,
+  key: KeyValue,
   body: Readonly<Record<string, unknown>>,
   options?: WriteOptions
 ): Promise<ODataResponse> => {
-  const url = buildUri(client.baseUrl, resource).key(key).build();
+  const url = buildUri(client.baseUrl, resource).key(key, options?.keyType).build();
   const headers: Record<string, string> = {};
 
   if (options?.prefer) {

@@ -36,6 +36,9 @@ export { formatConsoleReport, formatJsonReport } from './reporter.js';
 // Client
 export { odataRequest, buildResourceUrl } from './client.js';
 
+// Keys: the type from the metadata, exact values from a response
+export { keyTypeOf, exactBody, exactRecords, describeEntity, keyLiteralProblem } from './keys.js';
+
 // Injectable request seam (containers — #125)
 export { webRequester, createSessionRequester } from './requester.js';
 export type { ODataRequester } from './requester.js';
