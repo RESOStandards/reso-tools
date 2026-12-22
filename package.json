@@ -52,6 +52,6 @@
   "devDependencies": {
     "@biomejs/biome": "^1.9.0",
     "@vitest/coverage-v8": "^4.1.12",
-    "vite": "^6.4.5"
+    "vite": "^6.4.6"
   }
 }
