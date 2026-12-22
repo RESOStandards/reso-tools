@@ -79,9 +79,12 @@ export const buildNavigationBindings = (
  * For each resource, registers:
  * - GET /{Resource} — collection query (with $filter, $select, $orderby, etc.)
  * - POST /{Resource} — create
- * - GET /{Resource}('key') — read (regex route)
- * - PATCH /{Resource}('key') — update (regex route)
- * - DELETE /{Resource}('key') — delete (regex route)
+ * - GET /{Resource}(key) — read (regex route)
+ * - PATCH /{Resource}(key) — update (regex route)
+ * - DELETE /{Resource}(key) — delete (regex route)
+ *
+ * The key is a literal of the key property's Edm type: `Property('abc')` for a string key, `EntityEvent(123)` for a
+ * numeric one (metadata/keys.ts).
  */
 export const createODataRouter = (
   metadata: ResoMetadata,
@@ -125,8 +128,11 @@ export const createODataRouter = (
 
     const ctx = { resourceCtx, dal, ...(baseUrlOverride !== undefined && { baseUrlOverride }) };
 
-    // OData key pattern: /{Resource}('key')
-    const keyPattern = new RegExp(`^/${resource}\\('([^']+)'\\)$`);
+    // OData key pattern: /{Resource}(key). The route takes any key predicate; the handler reads it by the key
+    // property's type in the metadata, so EntityEvent(123) and Property('abc') are found and a key of the wrong type
+    // is answered 400 instead of falling through as an unknown route.
+    // The group does not capture: Express would decode a captured key itself and answer a malformed one in its own way.
+    const keyPattern = new RegExp(`^/${resource}\\((?:[^/]*)\\)$`);
 
     // Collection route must be registered first (exact match)
     const isReadOnly = readOnlyResources.has(resource);
@@ -140,7 +146,7 @@ export const createODataRouter = (
     // $expand resolution (Web API Core 2.1.0 §2.5.10.2). One route per binding; the pattern is anchored so it
     // never collides with the keyPattern read route above. Registered read-only (nav-path writes are out of scope).
     for (const binding of navigationBindings) {
-      const navPattern = new RegExp(`^/${resource}\\('([^']+)'\\)/${binding.name}$`);
+      const navPattern = new RegExp(`^/${resource}\\((?:[^/]*)\\)/${binding.name}$`);
       router.get(navPattern, navigationPropertyHandler(ctx, binding));
     }
 

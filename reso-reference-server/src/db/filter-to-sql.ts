@@ -10,6 +10,7 @@
 import { parseFilter } from '@reso-standards/odata-expression-parser';
 import type { FilterExpression } from '@reso-standards/odata-expression-parser';
 import type { ResoField } from '../metadata/types.js';
+import { literalValue } from './filter-literals.js';
 
 /** Result of translating a $filter expression to SQL. */
 export interface FilterSqlResult {
@@ -123,7 +124,7 @@ export const filterToSql = (
       case 'literal': {
         if (expr.value === null) return 'NULL';
         if (typeof expr.value === 'boolean') return expr.value ? 'TRUE' : 'FALSE';
-        return addParam(expr.value);
+        return addParam(literalValue(expr));
       }
 
       case 'property': {

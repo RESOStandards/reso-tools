@@ -17,6 +17,8 @@ services:
       # BASE_URL: http://server:8080  # unset -> server derives base from request Host (see reso-reference-server base-url.ts); set only to pin a public URL a proxy/CDN hides
       ENUM_MODE: string
       ENTITY_EVENT: ${ENTITY_EVENT:-false}
+      # Unset by default: the sequence starts at 1. Set it to start above 2^53 (see the README).
+      ENTITY_EVENT_SEQUENCE_START: ${ENTITY_EVENT_SEQUENCE_START:-}
       # EntityEvent subscriptions (RCP-49). Off unless asked for; the queue is in memory unless SUBSCRIPTION_QUEUE=sqs,
       # which uses the local ElasticMQ container below (profile "subscriptions"), never an AWS account.
       ENTITY_EVENT_SUBSCRIPTIONS: ${ENTITY_EVENT_SUBSCRIPTIONS:-false}
@@ -124,6 +126,8 @@ services:
       # BASE_URL: http://server-mongo:8080  # unset -> server derives base from request Host (see reso-reference-server base-url.ts); set only to pin a public URL a proxy/CDN hides
       ENUM_MODE: string
       ENTITY_EVENT: ${ENTITY_EVENT:-false}
+      # Unset by default: the sequence starts at 1. Set it to start above 2^53 (see the README).
+      ENTITY_EVENT_SEQUENCE_START: ${ENTITY_EVENT_SEQUENCE_START:-}
     depends_on:
       mongodb:
         condition: service_healthy
@@ -178,6 +182,8 @@ services:
       # BASE_URL: http://server-sqlite:8080  # unset -> server derives base from request Host (see reso-reference-server base-url.ts); set only to pin a public URL a proxy/CDN hides
       ENUM_MODE: string
       ENTITY_EVENT: ${ENTITY_EVENT:-false}
+      # Unset by default: the sequence starts at 1. Set it to start above 2^53 (see the README).
+      ENTITY_EVENT_SEQUENCE_START: ${ENTITY_EVENT_SEQUENCE_START:-}
     volumes:
       - sqlitedata:/data
     healthcheck:
@@ -368,6 +374,8 @@ services:
       # BASE_URL: http://server-entity-event:8080  # unset -> server derives base from request Host (see reso-reference-server base-url.ts); set only to pin a public URL a proxy/CDN hides
       ENUM_MODE: string
       ENTITY_EVENT: "true"
+      # Unset by default: the sequence starts at 1. Set it to start above 2^53 (see the README).
+      ENTITY_EVENT_SEQUENCE_START: ${ENTITY_EVENT_SEQUENCE_START:-}
     depends_on:
       db-entity-event:
         condition: service_healthy
@@ -423,6 +431,8 @@ services:
       # BASE_URL: http://server-entity-event-mongo:8080  # unset -> server derives base from request Host (see reso-reference-server base-url.ts); set only to pin a public URL a proxy/CDN hides
       ENUM_MODE: string
       ENTITY_EVENT: "true"
+      # Unset by default: the sequence starts at 1. Set it to start above 2^53 (see the README).
+      ENTITY_EVENT_SEQUENCE_START: ${ENTITY_EVENT_SEQUENCE_START:-}
     depends_on:
       mongodb-entity-event:
         condition: service_healthy
@@ -468,6 +478,8 @@ services:
       # BASE_URL: http://server-entity-event-sqlite:8080  # unset -> server derives base from request Host (see reso-reference-server base-url.ts); set only to pin a public URL a proxy/CDN hides
       ENUM_MODE: string
       ENTITY_EVENT: "true"
+      # Unset by default: the sequence starts at 1. Set it to start above 2^53 (see the README).
+      ENTITY_EVENT_SEQUENCE_START: ${ENTITY_EVENT_SEQUENCE_START:-}
     volumes:
       - sqlitedata-entity-event:/data
     healthcheck:

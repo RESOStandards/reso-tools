@@ -161,8 +161,66 @@ The server implements OData 4.01 features required by the RESO Web API Add/Edit 
 - `Location`, `EntityId`, `Preference-Applied` response headers
 - `@odata.context`, `@odata.id`, `@odata.editLink`, `@odata.etag` annotations
 - OData error format with `error.code`, `error.message`, `error.details[].target`
-- OData key syntax: `/{Resource}('{key}')`
+- OData key syntax by the key's type: `/{Resource}('{key}')` for a string key, `/{Resource}({key})` for a numeric key (see [Keys](#keys))
+- Exact `Edm.Int64` values and the `IEEE754Compatible` format parameter (see [64-Bit Integers](#64-bit-integers))
 - EDMX 4.0 metadata at `/$metadata`
+
+### Keys
+
+"How the key is referenced depends on its type" (Web API Core, Section 2.5.3). The server reads the key in a URL by the
+type of the key property in the metadata it serves, in the literal forms of the OData 4.01 ABNF:
+
+| Key type | Written | Example |
+|----------|---------|---------|
+| `Edm.String` | In single quotes, with any single quote inside it doubled | `/Property('abc')`, `/Member('O''Brien')` |
+| `Edm.Byte`, `Edm.SByte`, `Edm.Int16`, `Edm.Int32`, `Edm.Int64`, `Edm.Decimal`, `Edm.Double`, `Edm.Single` | As a number, never in quotes | `/EntityEvent(123)` |
+| `Edm.Boolean`, `Edm.Guid`, `Edm.Date`, `Edm.DateTimeOffset`, `Edm.TimeOfDay`, `Edm.Duration` | As a literal of the type, without quotes | `/{Resource}(01234567-89ab-cdef-0123-456789abcdef)` |
+
+This holds for reading, updating and deleting a record and for a navigation property path such as
+`/Property('abc')/Media`. The named form `/{Resource}({KeyField}={key})` is accepted too. A key of the wrong type or a
+malformed one, such as `/EntityEvent('123')` or `/Property(123)`, is answered `400` with an OData error that says how a
+key of that type is written. A well-formed key that no record has is answered `404`. The links the server writes
+(`@odata.id`, `@odata.editLink`, the `Location` header and `ResourceRecordUrl`) follow the same rule.
+
+### 64-Bit Integers
+
+An `Edm.Int64` reaches 9223372036854775807, and a JavaScript number holds integers exactly only up to
+9007199254740991 (2^53 - 1). The server keeps every `Edm.Int64` value exact on PostgreSQL, MongoDB and SQLite: in a
+`$filter` literal (`EntityEventSequence gt 16306586587758593` compares with that integer, not with the nearest double),
+in a key, in what it stores and in what it returns. By default a response carries such a value as a JSON number with
+every digit, so a client has to read it with a parser that does not round.
+
+`IEEE754Compatible=true` (OData JSON Format 4.01, Section 3.2) asks for `Edm.Int64` and `Edm.Decimal` values, and
+`@odata.count`, as strings. A Data Dictionary numeric field with scale 0 is advertised as `Edm.Int64` and follows the
+same rule. Ask for it in the `Accept` header or in `$format`, which takes precedence:
+
+```bash
+curl -H 'Accept: application/json;IEEE754Compatible=true' "http://localhost:8080/EntityEvent?\$top=1&\$count=true"
+# Content-Type: application/json;IEEE754Compatible=true;charset=utf-8
+# {"@odata.context":"...","value":[{"EntityEventSequence":"1", ...}],"@odata.count":"42"}
+
+curl "http://localhost:8080/EntityEvent?\$top=1&\$format=application/json;IEEE754Compatible=true"
+```
+
+The response says so in its `Content-Type`. Without the parameter, or with `IEEE754Compatible=false`, every number is a
+JSON number, as before. A request body may carry `Edm.Int64` and `Edm.Decimal` values as strings when its own
+`Content-Type` has `IEEE754Compatible=true`; without it, a string in a numeric field is refused with `400`.
+
+To try a client against sequences above 2^53 without writing that many events, set `ENTITY_EVENT_SEQUENCE_START`:
+
+| Setting | Effect |
+|---------|--------|
+| `ENTITY_EVENT_SEQUENCE_START` | The least `EntityEventSequence` the server writes next, an integer from 1 to 9223372036854775807. Unset by default: the sequence starts at 1. Needs `ENTITY_EVENT=true`. |
+
+```bash
+# The first event is 16306586587758593, the next 16306586587758594, and so on
+ENTITY_EVENT=true ENTITY_EVENT_SEQUENCE_START=16306586587758593 docker compose up -d
+```
+
+The sequence only moves forward: when the next sequence is already at or past the setting, as on a restart, nothing
+changes. The setting is for development and tests. A production instance (`PRODUCTION_INSTANCE=true`) refuses it, and
+so does a server with `ENTITY_EVENT_SUBSCRIPTIONS=true` when the value is above 9007199254740991, because a
+subscription's position is exact only up to there.
 
 ## API Endpoints
 
@@ -174,7 +232,8 @@ The server implements OData 4.01 features required by the RESO Web API Add/Edit 
 | POST | `/oauth/token` | Mock OAuth2 token endpoint |
 | GET | `/{Resource}` | Query collection (`$filter`, `$search`, `$select`, `$orderby`, `$top`, `$skip`, `$count`, `$expand`) |
 | POST | `/{Resource}` | Create a new record |
-| GET | `/{Resource}('{key}')` | Get a record by key (supports `$expand`) |
+| GET | `/{Resource}('{key}')` | Get a record by key (supports `$expand`). A numeric key is not quoted: `/{Resource}({key})` |
+| GET | `/{Resource}('{key}')/{NavigationProperty}` | Get the records related to a record |
 | PATCH | `/{Resource}('{key}')` | Update a record |
 | DELETE | `/{Resource}('{key}')` | Delete a record |
 | POST | `/admin/seed` | Load the committed static seed data set (idempotent) |

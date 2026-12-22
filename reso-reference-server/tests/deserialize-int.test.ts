@@ -94,3 +94,30 @@ describe('insert coercion (#286 filter consistency) — stored value matches the
     expect(q.values).toContain(100000.5); // scale-2 decimal preserved
   });
 });
+
+describe('integer coercion keeps Edm.Int64 exact above 2^53', () => {
+  const int64 = field('Sequence', 'Edm.Int64');
+
+  it('reads integer digits exactly: PostgreSQL returns a BIGINT as a string', () => {
+    expect(coerceServedInteger('16306586587758593', int64)).toBe(16306586587758593n);
+    expect(coerceServedInteger('-16306586587758593', int64)).toBe(-16306586587758593n);
+    expect(coerceServedInteger('9223372036854775807', int64)).toBe(9223372036854775807n);
+  });
+
+  it('keeps a bigint: SQLite and MongoDB hand a 64-bit integer back as one', () => {
+    expect(coerceServedInteger(16306586587758593n, int64)).toBe(16306586587758593n);
+  });
+
+  it('gives a number, as it always did, for an integer a number holds exactly', () => {
+    expect(coerceServedInteger('42', int64)).toBe(42);
+    expect(coerceServedInteger(42n, int64)).toBe(42);
+    expect(coerceServedInteger('9007199254740991', int64)).toBe(9007199254740991);
+    expect(coerceServedInteger(9007199254740991n, int64)).toBe(9007199254740991);
+    expect(coerceServedInteger('9007199254740992', int64)).toBe(9007199254740992n);
+  });
+
+  it('deserializes a row without rounding and binds an insert without rounding', () => {
+    expect(deserializeRow({ Sequence: '16306586587758593' }, [int64])).toEqual({ Sequence: 16306586587758593n });
+    expect(buildInsertQuery('T', { Sequence: 16306586587758593n }, [int64]).values).toEqual([16306586587758593n]);
+  });
+});

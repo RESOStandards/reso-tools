@@ -8,6 +8,7 @@
 
 import type { ExpandExpression } from '@reso-standards/odata-expression-parser';
 import type pg from 'pg';
+import { formatKeyLiteral, keyTypeOf } from '../metadata/keys.js';
 import type { ResoField } from '../metadata/types.js';
 import type {
   CollectionQueryOptions,
@@ -676,7 +677,8 @@ export const createPostgresDal = (pool: pg.Pool): DataAccessLayer => {
     // If $expand is requested, delegate to queryCollection with a key filter
     if (options?.$expand) {
       const result = await queryCollection(ctx, {
-        $filter: `${ctx.keyField} eq '${keyValue.replace(/'/g, "''")}'`,
+        // The key as a literal of its type: a numeric key is compared as a number, not as a quoted string.
+        $filter: `${ctx.keyField} eq ${formatKeyLiteral(keyValue, keyTypeOf(ctx))}`,
         $select: options.$select,
         $expand: options.$expand,
         $top: 1

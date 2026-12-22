@@ -187,7 +187,8 @@ describe('createEntityEventDal', () => {
     const ctx = makeResourceCtx('Property', 'ListingKey');
     await dal.insert(ctx, { ListingKey: "key with spaces & 'quotes'" });
 
-    expect(writer.events[0].resourceRecordUrl).toBe("http://localhost:8080/Property('key%20with%20spaces%20%26%20'quotes'')");
+    // A single quote inside a string key is doubled (OData 4.01 ABNF), so the key literal ends where it should.
+    expect(writer.events[0].resourceRecordUrl).toBe("http://localhost:8080/Property('key%20with%20spaces%20%26%20''quotes''')");
   });
 
   it('forwards truncateResource from the inner DAL', async () => {

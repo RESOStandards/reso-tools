@@ -39,6 +39,12 @@ export interface ServerConfig {
   /** `READ_ONLY=true`: no create, update or delete route on any resource. */
   readonly readOnly: boolean;
   /**
+   * `ENTITY_EVENT_SEQUENCE_START`: the least EntityEventSequence the server writes next, for a test deployment that
+   * has to serve sequences above 2^53 (9007199254740992). Unset by default, and the sequence then starts at 1. The
+   * sequence only moves forward: a value at or below the next sequence changes nothing. Needs `ENTITY_EVENT=true`.
+   */
+  readonly entityEventSequenceStart?: bigint;
+  /**
    * `PRODUCTION_INSTANCE=true`: this server is a production instance serving real data, not the self-contained reference
    * server. Two things follow. It mounts only the OData service (the service document, `$metadata`, the resource routes)
    * and `/health`: no admin routes, mock OAuth endpoint, outbound proxy, Swagger UI, UI endpoints, metadata JSON API or
@@ -186,6 +192,18 @@ const parseResources = (raw: string | undefined): ReadonlyArray<string> | undefi
   return names;
 };
 
+const INT64_MAX = 9223372036854775807n;
+
+/** `ENTITY_EVENT_SEQUENCE_START` as an integer: a positive Edm.Int64, in digits. Unset means "leave the sequence alone". */
+const parseSequenceStart = (raw: string | undefined): bigint | undefined => {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  const start = /^\d+$/.test(raw.trim()) ? BigInt(raw.trim()) : undefined;
+  if (start === undefined || start < 1n || start > INT64_MAX) {
+    throw new Error(`Invalid ENTITY_EVENT_SEQUENCE_START: ${raw}. Must be an integer from 1 to ${INT64_MAX}.`);
+  }
+  return start;
+};
+
 /** Reads configuration from environment variables, with optional programmatic overrides. */
 export const loadConfig = (overrides?: Partial<ServerConfig>): ServerConfig => {
   const port = overrides?.port ?? Number(process.env.PORT ?? 8080);
@@ -207,6 +225,7 @@ export const loadConfig = (overrides?: Partial<ServerConfig>): ServerConfig => {
   const serverRoot = overrides?.serverRoot ?? defaultRoot;
   const resources = overrides?.resources ?? parseResources(process.env.RESOURCES) ?? TARGET_RESOURCES;
   const readOnly = overrides?.readOnly ?? process.env.READ_ONLY === 'true';
+  const entityEventSequenceStart = overrides?.entityEventSequenceStart ?? parseSequenceStart(process.env.ENTITY_EVENT_SEQUENCE_START);
   const productionInstance = overrides?.productionInstance ?? process.env.PRODUCTION_INSTANCE === 'true';
   const allowedServiceRoots =
     overrides?.allowedServiceRoots ??
@@ -225,6 +244,20 @@ export const loadConfig = (overrides?: Partial<ServerConfig>): ServerConfig => {
   if (entityEventSubscriptions && !entityEvent) {
     throw new Error(
       'ENTITY_EVENT_SUBSCRIPTIONS=true needs ENTITY_EVENT=true: a subscription is a subscription to the EntityEvent Resource.'
+    );
+  }
+  // Where the sequence starts is a testing aid: it has to be asked for, it means nothing without the EntityEvent
+  // Resource, and a production instance, whose database is set up separately, refuses it.
+  if (entityEventSequenceStart !== undefined && !entityEvent) {
+    throw new Error('ENTITY_EVENT_SEQUENCE_START needs ENTITY_EVENT=true: it sets where EntityEventSequence starts.');
+  }
+  if (entityEventSequenceStart !== undefined && productionInstance) {
+    throw new Error('ENTITY_EVENT_SEQUENCE_START is for development and tests and is refused on a production instance.');
+  }
+  // A subscription keeps its position as a JavaScript number, which is exact only up to 2^53 - 1.
+  if (entityEventSequenceStart !== undefined && entityEventSubscriptions && entityEventSequenceStart > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(
+      `ENTITY_EVENT_SEQUENCE_START above ${Number.MAX_SAFE_INTEGER} cannot be used with ENTITY_EVENT_SUBSCRIPTIONS=true: a subscription's position is exact only up to that value.`
     );
   }
   // The development setting and the test-only origins are default-deny: each has to be asked for, neither is
@@ -263,6 +296,7 @@ export const loadConfig = (overrides?: Partial<ServerConfig>): ServerConfig => {
     serverRoot,
     resources,
     readOnly,
+    ...(entityEventSequenceStart !== undefined && { entityEventSequenceStart }),
     productionInstance,
     allowedServiceRoots,
     allowAnyServiceRoot,
