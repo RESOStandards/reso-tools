@@ -10,6 +10,9 @@
 import { type KeyValue, isValidKeyLiteral, keyLiteralText, parseJsonExact } from '@reso-standards/reso-client';
 import type { EntityType, ODataResponse } from './types.js';
 
+/** Sixteen digits in a row: the shortest an integer above 2^53 can be. */
+const LONG_DIGIT_RUN = /\d{16}/;
+
 /** The Edm type of an entity type's key property, from the metadata. Undefined when it declares no key. */
 export const keyTypeOf = (entityType: EntityType | undefined): string | undefined => {
   const keyField = entityType?.keyProperties[0];
@@ -22,11 +25,14 @@ export const keyTypeOf = (entityType: EntityType | undefined): string | undefine
  *
  * Only for reading a key or a sequence. The checks that validate a record keep reading
  * `response.body`, so what they see does not change. When there is no text to read again, or it
- * is not JSON, this is `response.body`.
+ * is not JSON, or it holds no integer that long, this is `response.body` itself.
  */
 export const exactBody = (response: ODataResponse): unknown => {
   const text = response.rawBody;
   if (typeof text !== 'string' || text.trim() === '') return response.body;
+  // An integer outside the safe range has at least 16 digits. Text with no such run of digits has nothing to
+  // keep exact, and the body already parsed is returned as it is.
+  if (!LONG_DIGIT_RUN.test(text)) return response.body;
   try {
     return parseJsonExact(text);
   } catch {
