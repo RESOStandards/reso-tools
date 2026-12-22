@@ -33,6 +33,7 @@ import {
 import type { DeclaringField } from './declared-types.js';
 import { type EmptyContext, type EmptyVerdict, emptyVerdict } from './empty-verdict.js';
 import type { EnumCandidate } from './enum-selection.js';
+import type { CoreInteger } from './exact-integer.js';
 import { type LookupCache, createLookupCache } from './lookup-cache.js';
 import { rebaseNextLink } from './next-link.js';
 import { buildLookupUrl, buildScenarioQuery, originatingSystemFilterClause, recordDerivedSet } from './queries.js';
@@ -953,7 +954,10 @@ export const executeStandardScenario = async (
       };
     }
 
-    const dataAssertion = assertData(records, scenario, params);
+    // An integer comparison reads the response with every large integer exact, so an Edm.Int64 above 2^53 is
+    // compared as the value the server sent. Every other check reads `records`.
+    const comparesIntegers = scenario.category === 'filter' && scenario.dataType === 'integer';
+    const dataAssertion = assertData(comparesIntegers ? extractRecords(exactBody(response)) : records, scenario, params);
     // Non-gating warnings ride ScenarioResult.warnings — never `passed` / the verdict / the exit code. Sources:
     //  - $expand RRK (WG/RCP-039), computed per nav.
     //  - single-enum `ne`: its per-record value check is stricter than Core 2.0.0 (a false-pass fix on an existing
@@ -1072,7 +1076,7 @@ type ScalarSlot = 'integer' | 'decimal' | 'date';
 
 /** Substitute an integer candidate's field + its OWN statistics into the integer slot, so an alternate is never
  *  queried with the primary field's numbers. The not() sentinel is re-derived from this field's raw values. */
-const paramsWithIntegerCandidate = (params: TestParams, c: ScalarCandidate<number>): TestParams => ({
+const paramsWithIntegerCandidate = (params: TestParams, c: ScalarCandidate<CoreInteger>): TestParams => ({
   ...params,
   integerField: c.field,
   integerValueLow: c.stats.median,

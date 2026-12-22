@@ -6,6 +6,7 @@
  */
 
 import type { ODataResponse } from '../test-runner/types.js';
+import { compareExact, exactInteger, isUnsafeInteger, showValue } from './exact-integer.js';
 import type { ComparisonOp, DataType, SortDirection } from './scenarios.js';
 
 /** Result of a single assertion. */
@@ -37,12 +38,24 @@ const temporalOps: Readonly<Record<ComparisonOp, (a: string, b: string) => boole
   le: (a, b) => a <= b
 };
 
+/**
+ * Compares two integers exactly when either is outside the range a number holds exactly (an Edm.Int64 above
+ * 2^53), or undefined when both are within it, where the comparison as numbers is already exact.
+ */
+const compareUnsafeIntegers = (actual: unknown, op: ComparisonOp, expected: unknown): boolean | undefined => {
+  if (!isUnsafeInteger(actual) && !isUnsafeInteger(expected)) return undefined;
+  const a = exactInteger(actual);
+  const b = exactInteger(expected);
+  return a === undefined || b === undefined ? undefined : numericOps[op](compareExact(a, b), 0);
+};
+
 /** Get the appropriate comparison function for a data type and operator. */
 const compareValue = (actual: unknown, op: ComparisonOp, expected: unknown, dataType: DataType): boolean => {
   if (actual == null) return true; // null values are excluded from filter results by OData spec
 
   switch (dataType) {
     case 'integer':
+      return compareUnsafeIntegers(actual, op, expected) ?? numericOps[op](Number(actual), Number(expected));
     case 'decimal':
       return numericOps[op](Number(actual), Number(expected));
     case 'date':
@@ -70,12 +83,12 @@ export const assertScalarComparison = (
     const actual = record[field];
     if (actual == null) continue;
     if (!compareValue(actual, op, value, dataType)) {
-      failures.push(`Record ${i}: ${field}=${JSON.stringify(actual)} does not satisfy ${op} ${JSON.stringify(value)}`);
+      failures.push(`Record ${i}: ${field}=${showValue(actual)} does not satisfy ${op} ${showValue(value)}`);
     }
   }
 
   return failures.length === 0
-    ? { passed: true, message: `All ${records.length} records satisfy ${field} ${op} ${JSON.stringify(value)}` }
+    ? { passed: true, message: `All ${records.length} records satisfy ${field} ${op} ${showValue(value)}` }
     : {
         passed: false,
         message: `${failures.length}/${records.length} records failed: ${failures[0]}${failures.length > 1 ? ` (and ${failures.length - 1} more)` : ''}`
@@ -103,16 +116,14 @@ export const assertScalarCompoundOr = (
     const actual = record[field];
     if (actual == null) continue;
     if (!compareValue(actual, op1, v1, dataType) && !compareValue(actual, op2, v2, dataType)) {
-      failures.push(
-        `Record ${i}: ${field}=${JSON.stringify(actual)} satisfies neither ${op1} ${JSON.stringify(v1)} nor ${op2} ${JSON.stringify(v2)}`
-      );
+      failures.push(`Record ${i}: ${field}=${showValue(actual)} satisfies neither ${op1} ${showValue(v1)} nor ${op2} ${showValue(v2)}`);
     }
   }
 
   return failures.length === 0
     ? {
         passed: true,
-        message: `All ${records.length} records satisfy ${field} ${op1} ${JSON.stringify(v1)} OR ${op2} ${JSON.stringify(v2)}`
+        message: `All ${records.length} records satisfy ${field} ${op1} ${showValue(v1)} OR ${op2} ${showValue(v2)}`
       }
     : {
         passed: false,

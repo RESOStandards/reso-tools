@@ -27,6 +27,7 @@ export interface QuerySpec {
 
 /** Resolve a param reference (e.g., 'integerValueLow') to its actual value. */
 const resolveParam = (params: TestParams, paramName: string): string | number | undefined => {
+  // An integer above 2^53 arrives here as its digits in a string, and is written into the filter digit for digit.
   if (paramName === 'now') return 'now()';
   return (params as unknown as Record<string, string | number | undefined>)[paramName];
 };

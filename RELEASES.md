@@ -32,6 +32,9 @@
 - **`Edm.Int64` values above 2^53 are no longer rounded.** EntityEvent sequences and key values are read from the text
   the server sent, and sequences are compared as integers of any size. The servers are not asked to change how they
   write numbers: no request carries `IEEE754Compatible=true`.
+- **Web API Core's integer filter checks are exact above 2^53 too.** The value a filter sends is one the server
+  sent, digit for digit, and each returned value is compared as an integer of any size. Values within the safe
+  range are sampled, sent and compared as before.
 - **A key value that is not a valid literal of its type** is still written as the metadata declares the key, and the
   check that sent it says so.
 - **reso-client** adds `formatKeyLiteral`, `keyLiteralText`, `keyListText`, `formatKeyPredicate`, `isValidKeyLiteral`,
