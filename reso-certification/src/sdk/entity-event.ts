@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { runAllEntityEventScenarios } from '../entity-event/test-runner.js';
 import type { EntityEventConfig as EERunnerConfig } from '../entity-event/types.js';
 import { resolveAuthToken } from '../test-runner/auth.js';
+import { warningLines, warningsSentence } from '../test-runner/helpers.js';
 import { fetchMetadata, loadMetadataFromFile, parseMetadataXml, persistMetadataXml } from '../test-runner/metadata.js';
 import { CERTIFIABLE, RECORDS_TESTED, allOf, everyStepPassed, notCertifiable, testedAtLeastOneRecord } from './certification.js';
 import { collectValidationErrors, formatValidationSummary, validateMetadata } from './metadata-validation.js';
@@ -181,17 +182,20 @@ const runTests = (config: EntityEventConfig): PipelineStep<EntityEventContext> =
     // nothing, so it fails (Josh, 2026-11-04: "no Cert should work with 0 records across the board").
     const { eventsValidated } = testReport.dataValidation;
     const status = failed > 0 || eventsValidated === 0 ? ('failed' as const) : ('passed' as const);
+    const warnings = warningLines(testReport.scenarios).length;
 
     return {
       context: { ...ctx, testReport },
       status,
-      summary: `${eventsValidated === 0 ? `${NO_EVENTS_VALIDATED} ` : ''}${passed} passed, ${failed} failed (${testReport.scenarios.length} scenarios, ${testReport.mode} mode). ${eventsValidated} events validated`,
+      summary: `${eventsValidated === 0 ? `${NO_EVENTS_VALIDATED} ` : ''}${passed} passed, ${failed} failed (${testReport.scenarios.length} scenarios, ${testReport.mode} mode). ${eventsValidated} events validated${warningsSentence(warnings)}`,
+      // The warning count is added only when there are warnings, so a run without any reports what it did before.
       counts: {
         total: testReport.scenarios.length,
         passed,
         failed,
         eventsValidated,
-        [RECORDS_TESTED]: eventsValidated
+        [RECORDS_TESTED]: eventsValidated,
+        ...(warnings > 0 ? { warnings } : {})
       },
       ...(eventsValidated === 0 ? { errors: [NO_EVENTS_VALIDATED] } : {})
     };

@@ -58,3 +58,19 @@ export const buildScenarioResult = (
   passed: assertions.every(a => a.status === 'pass' || a.status === 'skip' || a.status === 'warn'),
   duration: Date.now() - start
 });
+
+/** Where a run's warnings are listed in full. */
+export const WARNINGS_LISTED_IN = 'report-detailed.json';
+
+/**
+ * The assertions a run recorded as warnings, one line each, `scenario: description`. A warning never changes a
+ * result: a scenario with one still passes (see {@link buildScenarioResult}).
+ */
+export const warningLines = (scenarios: ReadonlyArray<ScenarioResult>): ReadonlyArray<string> =>
+  scenarios.flatMap(scenario =>
+    scenario.assertions.filter(assertion => assertion.status === 'warn').map(assertion => `${scenario.scenario}: ${assertion.description}`)
+  );
+
+/** The sentence a scenario step adds to its summary when the run has warnings: how many, and where they are listed. */
+export const warningsSentence = (count: number): string =>
+  count === 0 ? '' : `. ${count} warning${count === 1 ? '' : 's'}, listed in ${WARNINGS_LISTED_IN}`;

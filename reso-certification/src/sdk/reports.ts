@@ -197,6 +197,9 @@ export interface ReportGenerator<TContext extends PipelineContext = PipelineCont
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
+/** The remark a run with warnings carries, the same for every endorsement: a count, and that they never change the result. */
+const warningsRemark = (warnings: number): string => (warnings > 0 ? ` ${plural(warnings, 'warning')} (non-gating).` : '');
+
 /** What became of the records an Add/Edit run created, in counts, for the remarks. */
 const cleanupRemarks = (cleanup: unknown): ReadonlyArray<string> => {
   if (typeof cleanup !== 'object' || cleanup === null) return [];
@@ -247,7 +250,7 @@ export const serializeAddEditRemarks = (result: PipelineResult): string => {
     if (errors.length > 0) parts.push(`Failures: ${errors.join(', ')}`);
   }
 
-  return `${parts.join('. ')}.`;
+  return `${parts.join('. ')}.${warningsRemark(testStep.counts.warnings ?? 0)}`;
 };
 
 /** Serialize EntityEvent pipeline results into a human-readable remarks string. */
@@ -255,10 +258,10 @@ export const serializeEntityEventRemarks = (result: PipelineResult): string => {
   const testStep = result.steps.find(s => s.name === RUN_ENTITY_EVENT_SCENARIOS);
   if (!testStep?.counts) return `EntityEvent compliance test ${result.status}.`;
 
-  const { total = 0, passed = 0 } = testStep.counts;
+  const { total = 0, passed = 0, warnings = 0 } = testStep.counts;
   const mode = (result.context as Record<string, unknown>).mode ?? 'observe';
 
-  return `${passed} of ${total} scenarios ${result.status} in ${mode} mode.`;
+  return `${passed} of ${total} scenarios ${result.status} in ${mode} mode.${warningsRemark(warnings)}`;
 };
 
 /** Serialize Web API Core pipeline results into a human-readable remarks string. */
@@ -282,8 +285,7 @@ export const serializeCoreRemarks = (result: PipelineResult): string => {
   } = testStep.counts;
   const requiredTotal = passed + failed + skipped;
   const optionalTotal = optionalPassed + optionalNotSupported + optionalNotTested;
-  const warnSuffix = warnings > 0 ? ` ${warnings} warning${warnings === 1 ? '' : 's'} (non-gating).` : '';
-  const base = `${passed} passed, ${failed} failed, ${skipped} skipped out of ${requiredTotal} required tests.${warnSuffix}`;
+  const base = `${passed} passed, ${failed} failed, ${skipped} skipped out of ${requiredTotal} required tests.${warningsRemark(warnings)}`;
   return optionalTotal > 0
     ? `${base} Optional: ${optionalPassed} passed, ${optionalNotSupported} not supported, ${optionalNotTested} not tested.`
     : base;

@@ -17,6 +17,8 @@ import {
 import { runComplianceTests } from '../sdk/index.js';
 import { RUN_ADD_EDIT_SCENARIOS, RUN_CORE_SCENARIOS, RUN_ENTITY_EVENT_SCENARIOS } from '../sdk/step-names.js';
 import type { ComplianceConfig, CoreProgressDetail, CoreResourcePhase, PipelineResult, StepProgress, StepStatus } from '../sdk/types.js';
+import { warningLines } from '../test-runner/helpers.js';
+import type { ScenarioResult } from '../test-runner/types.js';
 import { maskSecrets } from './secrets.js';
 
 /** Rendering mode derived from CLI flags. */
@@ -393,15 +395,34 @@ export const collectFailures = (result: PipelineResult): ReadonlyArray<string> =
 export const collectOptionalUnsupported = (result: PipelineResult): ReadonlyArray<string> =>
   scenarioFailureLines(result, s => s.optional === true);
 
+/** The scenarios of an Add/Edit or EntityEvent run, with the resource they ran against. Those runs keep a warning as an
+ *  assertion with status `warn`, not in a list on the scenario as Core does. */
+const testReportOf = (
+  result: PipelineResult
+): { readonly resource: string; readonly scenarios: ReadonlyArray<ScenarioResult> } | undefined => {
+  const testReport = (result.context as Record<string, unknown>).testReport;
+  if (typeof testReport !== 'object' || testReport === null) return undefined;
+  const { resource, scenarios } = testReport as { readonly resource?: unknown; readonly scenarios?: unknown };
+  if (!Array.isArray(scenarios)) return undefined;
+  const wellFormed = scenarios.filter(
+    (s): s is ScenarioResult => typeof s === 'object' && s !== null && typeof s.scenario === 'string' && Array.isArray(s.assertions)
+  );
+  return { resource: typeof resource === 'string' ? resource : 'Resource', scenarios: wellFormed };
+};
+
 /** Non-gating warnings gathered across scenarios (`Resource · scenario: warning`). Verdict-neutral — surfaced on
- *  passing runs too, since they never affect the Core outcome (single-enum ne, $expand RRK, Fast Track suggestions). */
+ *  passing runs too, since they never affect the outcome (single-enum ne, $expand RRK, Fast Track suggestions, and
+ *  the Add/Edit and EntityEvent checks that warn before they fail). */
 export const collectWarnings = (result: PipelineResult): ReadonlyArray<string> => {
   const reports = (result.context as Record<string, unknown>).resourceReports as
     | ReadonlyArray<{ readonly resource?: string; readonly scenarios?: ReadonlyArray<ReportScenario> }>
     | undefined;
-  return (reports ?? []).flatMap(r =>
+  const fromScenarioLists = (reports ?? []).flatMap(r =>
     (r.scenarios ?? []).flatMap(s => (s.warnings ?? []).map(w => `${r.resource ?? 'Resource'} · ${s.name ?? s.tag ?? 'scenario'}: ${w}`))
   );
+  const tested = testReportOf(result);
+  const fromAssertions = tested === undefined ? [] : warningLines(tested.scenarios).map(line => `${tested.resource} · ${line}`);
+  return [...fromScenarioLists, ...fromAssertions];
 };
 
 /**
@@ -452,9 +473,12 @@ export const printRunSummary = (result: PipelineResult, renderMode: RenderMode):
 const SCENARIO_STEP_NAMES: ReadonlyArray<string> = [RUN_CORE_SCENARIOS, RUN_ADD_EDIT_SCENARIOS, RUN_ENTITY_EVENT_SCENARIOS];
 export const runHeaderSummary = (result: PipelineResult): string => {
   const c = result.steps.find(s => SCENARIO_STEP_NAMES.includes(s.name))?.counts as
-    | { passed?: number; failed?: number; skipped?: number }
+    | { passed?: number; failed?: number; skipped?: number; warnings?: number }
     | undefined;
-  if (c) return `${c.passed ?? 0} passed, ${c.failed ?? 0} failed, ${c.skipped ?? 0} skipped`;
+  // Warnings are named only when there are some, so a run without any keeps the header it had.
+  const warnings = c?.warnings ?? 0;
+  if (c)
+    return `${c.passed ?? 0} passed, ${c.failed ?? 0} failed, ${c.skipped ?? 0} skipped${warnings > 0 ? `, ${warnings} warning${warnings === 1 ? '' : 's'}` : ''}`;
 
   // The step tally counts skipped steps too. It used to report only passed and failed, which is the
   // branch the Data Dictionary takes because it has no scenario-running step — so a DD run whose
