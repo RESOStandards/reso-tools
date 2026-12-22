@@ -57,6 +57,17 @@ describe('generateEntityEventComplianceReport', () => {
     expect(result.scenarios.find(s => s.name === 'metadata-valid')?.failures.length).toBe(1);
   });
 
+  it('generates a failing report when every scenario passed but no event was validated', () => {
+    const report = makeReport();
+    const result = generateEntityEventComplianceReport(
+      { ...report, dataValidation: { ...report.dataValidation, eventsValidated: 0 } },
+      { version: 'RCP-027' }
+    );
+
+    expect(report.summary.failed).toBe(0);
+    expect(result.outcome).toBe('failed');
+  });
+
   it('includes data validation in report', () => {
     const report = makeReport();
     const result = generateEntityEventComplianceReport(report, { version: 'RCP-027' });

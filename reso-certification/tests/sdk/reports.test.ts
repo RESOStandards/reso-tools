@@ -93,6 +93,33 @@ describe('serializeEntityEventRemarks', () => {
     expect(remarks).toContain('11 of 11');
     expect(remarks).toContain('full mode');
   });
+
+  it('pairs the failed count with "failed" on a run with a failed scenario', () => {
+    const result = makeResult({
+      status: 'failed',
+      context: { mode: 'observe' },
+      steps: [makeStep({ name: 'Run EntityEvent scenarios', status: 'failed', counts: { total: 9, passed: 8, failed: 1 } })]
+    });
+
+    expect(serializeEntityEventRemarks(result)).toBe('1 of 9 scenarios failed in observe mode.');
+  });
+
+  it('says why a run failed with every scenario passing, in the step’s words', () => {
+    const result = makeResult({
+      status: 'failed',
+      context: { mode: 'observe' },
+      steps: [
+        makeStep({
+          name: 'Run EntityEvent scenarios',
+          status: 'failed',
+          counts: { total: 9, passed: 9, failed: 0 },
+          errors: ['No events were validated.']
+        })
+      ]
+    });
+
+    expect(serializeEntityEventRemarks(result)).toBe('9 of 9 scenarios passed in observe mode. No events were validated.');
+  });
 });
 
 describe('serializeCoreRemarks', () => {
