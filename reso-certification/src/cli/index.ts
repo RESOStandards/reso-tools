@@ -115,7 +115,7 @@ import { generateSchemaFromReport, loadSettings, validateSchemaPayload } from '.
 import { maskSecrets, registerSecret } from './secrets.js';
 import { addAuthOptions, addOutputOptions } from './shared-options.js';
 import { runShellCommand } from './shell-command.js';
-import { stdoutTerminal } from './terminal-markdown.js';
+import { stdoutTerminal, withoutTerminalControls } from './terminal-markdown.js';
 import {
   duplicateVariationKeys,
   formatEndorsementStatusTable,
@@ -2394,7 +2394,8 @@ program
         console.log(maskSecrets(text));
         process.exitCode = askExitCode();
       } catch (error) {
-        console.error('Error:', maskSecrets(error instanceof Error ? error.message : String(error)));
+        // The message can be the Assistant's own words: shown, never acted on.
+        console.error('Error:', maskSecrets(withoutTerminalControls(error instanceof Error ? error.message : String(error))));
         process.exitCode = askExitCode(error);
       }
     }

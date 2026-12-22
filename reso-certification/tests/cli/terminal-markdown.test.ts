@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { renderAnswer } from '../../src/cli/ask-command.js';
-import { MAX_TERMINAL_WIDTH, renderMarkdownForTerminal, stdoutTerminal, visibleLength, wrap } from '../../src/cli/terminal-markdown.js';
+import {
+  MAX_TERMINAL_WIDTH,
+  renderMarkdownForTerminal,
+  stdoutTerminal,
+  visibleLength,
+  withoutTerminalControls,
+  wrap
+} from '../../src/cli/terminal-markdown.js';
 
 const PLAIN = { color: false, width: 80 } as const;
 const COLOR = { color: true, width: 80 } as const;
@@ -187,5 +194,39 @@ describe('the options for standard output', () => {
     expect(stdoutTerminal({ isTTY: true, columns: 20 }, {}).width).toBe(40);
     expect(stdoutTerminal({}, {}).width).toBe(MAX_TERMINAL_WIDTH);
     expect(stdoutTerminal({ isTTY: true, columns: 0 }, {}).width).toBe(MAX_TERMINAL_WIDTH); // a terminal that reports no size
+  });
+});
+
+describe('what a terminal would act on', () => {
+  const ESC = '\u001b';
+  const BEL = '\u0007';
+  const ST = `${ESC}\\`;
+
+  it.each([
+    ['a window title ended by BEL', `before${ESC}]0;title${BEL}after`],
+    ['a window title ended by ST', `before${ESC}]2;title${ST}after`],
+    ['a clipboard write', `before${ESC}]52;c;aGVsbG8=${BEL}after`],
+    ['a cleared screen', `before${ESC}[2J${ESC}[Hafter`],
+    ['a cursor moved up a line', `before${ESC}[1Aafter`],
+    ['a style', `before${ESC}[31mafter`],
+    ['a device control string', `before${ESC}Pq#0;2;0;0;0${ST}after`],
+    ['a full reset', `before${ESC}cafter`],
+    ['a bell and a backspace', `before${BEL}\bafter`],
+    ['NUL, DEL and a C1 control', 'before\u0000\u007f\u009bafter']
+  ])('removes %s', (_name, text) => {
+    expect(withoutTerminalControls(text)).toBe('beforeafter');
+  });
+
+  it('keeps newlines and tabs, and reads a carriage return as a newline', () => {
+    expect(withoutTerminalControls('a\tb\nc\r\nd\re')).toBe('a\tb\nc\nd\ne');
+  });
+
+  it('hides nothing after an escape with no end: its opening goes, the rest stays as text', () => {
+    expect(withoutTerminalControls(`one ${ESC}]0;two three`)).toBe('one 0;two three');
+  });
+
+  it('renders an answer that carries them with none left, and its own styles in place', () => {
+    const out = renderMarkdownForTerminal(`**Note**${ESC}]0;title${BEL} the screen${ESC}[2J stays.`, COLOR);
+    expect(out).toBe('\u001b[1mNote\u001b[22m the screen stays.');
   });
 });
