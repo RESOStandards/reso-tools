@@ -217,6 +217,52 @@ describe('renewing, reading and revoking', () => {
   });
 });
 
+describe('redirects', () => {
+  /** A 307 to another host: a `fetch` that followed it would re-send the body there. */
+  const elsewhere = (status: number): Response => new Response(null, { status, headers: { Location: 'https://elsewhere.example.org/' } });
+
+  /** What a browser `fetch` gives under `redirect: 'manual'`: an opaque answer, so the status cannot be read. */
+  const opaqueRedirect = (): Response => Object.defineProperty(new Response(null, { status: 200 }), 'type', { value: 'opaqueredirect' });
+
+  it('asks every session route not to follow a redirect', async () => {
+    const inits: RequestInit[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      inits.push(init ?? {});
+      return json(200, { session: 's', accessToken: ACCESS, refreshToken: REFRESH, expiresIn: 3600, success: true, authenticated: true });
+    });
+    await requestCode({ apiOrigin: API, fetch, email: 'p@example.org' });
+    await verifyCode({ apiOrigin: API, fetch, email: 'p@example.org', code: '1', session: 's' });
+    await renewAccess({ apiOrigin: API, fetch, refreshToken: REFRESH, sub: SUB });
+    await readSession({ apiOrigin: API, fetch, accessToken: ACCESS });
+    await revoke({ apiOrigin: API, fetch, refreshToken: REFRESH });
+    expect(inits).toHaveLength(5);
+    expect(inits.map(init => init.redirect)).toEqual(Array(5).fill('manual'));
+  });
+
+  it.each([301, 302, 307, 308])('refuses a %i on renewal, after one request, and names the address it asked', async status => {
+    const { fetch, calls } = recording(() => elsewhere(status));
+    await expect(renewAccess({ apiOrigin: API, fetch, refreshToken: REFRESH, sub: SUB })).rejects.toMatchObject({
+      status,
+      message: `The Cert API at ${API} answered with a redirect, which sign-in never follows. Check the address.`
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('refuses a redirect when the code is checked, without blaming the code', async () => {
+    const { fetch } = recording(() => elsewhere(307));
+    await expect(verifyCode({ apiOrigin: API, fetch, email: 'p@example.org', code: '1', session: 's' })).rejects.not.toMatchObject({
+      message: CODE_NOT_ACCEPTED
+    });
+  });
+
+  it('refuses the opaque answer a browser gives for a redirect it did not follow', async () => {
+    const { fetch } = recording(() => opaqueRedirect());
+    await expect(readSession({ apiOrigin: API, fetch, accessToken: ACCESS })).rejects.toMatchObject({
+      message: `The Cert API at ${API} answered with a redirect, which sign-in never follows. Check the address.`
+    });
+  });
+});
+
 describe('the session', () => {
   const opened = (fetch: typeof globalThis.fetch, clock: { now: number }, onSecret?: (value: string) => void) =>
     openSignedInSession({
