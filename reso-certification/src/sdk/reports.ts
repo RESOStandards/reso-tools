@@ -255,10 +255,16 @@ export const serializeEntityEventRemarks = (result: PipelineResult): string => {
   const testStep = result.steps.find(s => s.name === RUN_ENTITY_EVENT_SCENARIOS);
   if (!testStep?.counts) return `EntityEvent compliance test ${result.status}.`;
 
-  const { total = 0, passed = 0 } = testStep.counts;
+  const { total = 0, passed = 0, failed = 0 } = testStep.counts;
   const mode = (result.context as Record<string, unknown>).mode ?? 'observe';
 
-  return `${passed} of ${total} scenarios ${result.status} in ${mode} mode.`;
+  // Pair the count with the matching word, as the Add/Edit remark does since #258: the remark read
+  // "<passed> of <total> scenarios failed" on a failed run, using the passed count with the run's status word.
+  const headline =
+    failed > 0 ? `${failed} of ${total} scenarios failed in ${mode} mode.` : `${passed} of ${total} scenarios passed in ${mode} mode.`;
+  // A run can fail with every scenario passing (no event validated). The reason is the step's, in the provider's words.
+  const why = result.status === 'failed' && failed === 0 ? (testStep.errors ?? []) : [];
+  return [headline, ...why].join(' ');
 };
 
 /** Serialize Web API Core pipeline results into a human-readable remarks string. */
