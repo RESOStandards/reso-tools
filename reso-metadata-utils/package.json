@@ -38,7 +38,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "fast-xml-parser": "^5.5.10"
+    "fast-xml-parser": "^5.12.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
