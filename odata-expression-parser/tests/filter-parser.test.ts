@@ -977,3 +977,55 @@ describe('parseFilter — enum literals', () => {
     expect(lit.value).toBe("org.reso.metadata.StandardStatus'Active'");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Parser — integers a JavaScript number cannot hold (above 2^53)
+// ---------------------------------------------------------------------------
+
+describe('parseFilter — integer literals and the safe range', () => {
+  it('gives an integer within the safe range exactly the node it always did', () => {
+    for (const [text, value] of [
+      ['0', 0],
+      ['200000', 200000],
+      ['-100', -100],
+      ['9007199254740991', Number.MAX_SAFE_INTEGER],
+      ['-9007199254740991', Number.MIN_SAFE_INTEGER]
+    ] as const) {
+      const literal = asLiteral(asComparison(parseFilter(`Sequence eq ${text}`)).right);
+      // toStrictEqual: no `exact` property at all, not one set to undefined.
+      expect(literal).toStrictEqual({ type: 'literal', value, dataType: 'number' });
+    }
+  });
+
+  it('keeps the digits of an integer above the safe range in `exact`', () => {
+    const literal = asLiteral(asComparison(parseFilter('EntityEventSequence gt 16306586587758593')).right);
+    expect(literal.exact).toBe('16306586587758593');
+    // `value` is the nearest number, as before: the digits are what a consumer compares with.
+    expect(literal.value).toBe(16306586587758592);
+    expect(literal.dataType).toBe('number');
+    expect(BigInt(literal.exact ?? '0')).toBe(16306586587758593n);
+  });
+
+  it('starts at the first integer past the safe range, on both sides of zero', () => {
+    expect(asLiteral(asComparison(parseFilter('S eq 9007199254740992')).right).exact).toBe('9007199254740992');
+    expect(asLiteral(asComparison(parseFilter('S eq -9007199254740992')).right).exact).toBe('-9007199254740992');
+    expect(asLiteral(asComparison(parseFilter('S eq 9223372036854775807')).right).exact).toBe('9223372036854775807');
+    expect(asLiteral(asComparison(parseFilter('S eq -9223372036854775808')).right).exact).toBe('-9223372036854775808');
+  });
+
+  it('writes `exact` in canonical form: no leading zeros', () => {
+    expect(asLiteral(asComparison(parseFilter('S eq 0016306586587758593')).right).exact).toBe('16306586587758593');
+  });
+
+  it('carries it inside an `in` list and leaves the safe items alone', () => {
+    const list = asComparison(parseFilter('S in (1, 16306586587758593)')).right;
+    if (list.type !== 'collection') throw new Error('expected a collection');
+    expect(list.items[0]).toStrictEqual({ type: 'literal', value: 1, dataType: 'number' });
+    expect(asLiteral(list.items[1]).exact).toBe('16306586587758593');
+  });
+
+  it('leaves a number with a fraction as it was', () => {
+    const literal = asLiteral(asComparison(parseFilter('Price eq 16306586587758593.5')).right);
+    expect(literal).toStrictEqual({ type: 'literal', value: Number.parseFloat('16306586587758593.5'), dataType: 'number' });
+  });
+});

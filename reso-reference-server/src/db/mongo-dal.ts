@@ -21,7 +21,9 @@
  */
 
 import type { ExpandExpression } from '@reso-standards/odata-expression-parser';
-import type { Db } from 'mongodb';
+import type { Collection, Db, Document } from 'mongodb';
+import { narrowInteger } from '../metadata/edm-types.js';
+import { keyQueryValue, keyTypeOf } from '../metadata/keys.js';
 import type { ResoField } from '../metadata/types.js';
 import type {
   CollectionQueryOptions,
@@ -67,6 +69,24 @@ const coerceServedTypes = (doc: Record<string, unknown>, fields: ReadonlyArray<R
   return doc;
 };
 
+/**
+ * A collection whose 64-bit integers are read as bigints. By default the driver turns a BSON Int64 into a JavaScript
+ * number, which rounds any integer above 2^53; `exactIntegers` then turns each one a number holds exactly back into a
+ * number, as it always was. A bigint is written as a BSON Int64, so what is stored is exact too.
+ */
+const collectionOf = (db: Db, name: string): Collection<Document> => db.collection(name, { useBigInt64: true });
+
+const exactValue = (value: unknown): unknown =>
+  typeof value === 'bigint' ? narrowInteger(value) : Array.isArray(value) ? value.map(exactValue) : value;
+
+/** The integers of a document as the server carries them: a number while that is exact, a bigint beyond it. */
+const exactIntegers = (doc: Record<string, unknown>): Record<string, unknown> => {
+  for (const [name, value] of Object.entries(doc)) {
+    if (typeof value === 'bigint' || Array.isArray(value)) doc[name] = exactValue(value);
+  }
+  return doc;
+};
+
 // ---------------------------------------------------------------------------
 // Batch expand resolution (document store pattern)
 // ---------------------------------------------------------------------------
@@ -101,7 +121,7 @@ const batchExpandNavigation = async (
   const navResults = new Map<string, Map<string, Record<string, unknown>[]>>();
 
   for (const { binding, expr } of bindings) {
-    const collection = db.collection(binding.targetResource);
+    const collection = collectionOf(db, binding.targetResource);
     // A $filter or $search inside the expansion narrows the children, through the same translators as at the top level.
     const nestedFilter = nestedCollectionFilter(binding, expr);
     const nestedSearch = nestedCollectionSearch(binding, expr);
@@ -115,12 +135,15 @@ const batchExpandNavigation = async (
 
     if (fk.strategy === 'parent-fk') {
       const fkColumn = fk.parentColumn!;
-      const fkValues = [...new Set(parents.map(p => String(p[fkColumn] ?? '')).filter(v => v.length > 0))];
+      // The values as stored, not as text: a numeric key is matched as a number.
+      const fkValues = [...new Set(parents.map(p => p[fkColumn]).filter(v => v != null && String(v).length > 0))];
       if (fkValues.length === 0) {
         navResults.set(binding.name, new Map());
         continue;
       }
-      const docs = await collection.find({ [binding.targetKeyField]: { $in: fkValues } }, { projection: navProjection }).toArray();
+      const docs = (await collection.find({ [binding.targetKeyField]: { $in: fkValues } }, { projection: navProjection }).toArray()).map(
+        exactIntegers
+      );
 
       const byKey = new Map<string, Record<string, unknown>>();
       for (const doc of docs) {
@@ -146,7 +169,8 @@ const batchExpandNavigation = async (
       };
     } else {
       const targetCol = fk.targetColumn ?? parentKeyField;
-      filter = { [targetCol]: { $in: parentKeys } };
+      // The parent keys as stored, not as text: a numeric key is matched as a number.
+      filter = { [targetCol]: { $in: parents.map(p => p[parentKeyField]).filter(v => v != null) } };
     }
 
     const nested = allMongoConditions([
@@ -154,7 +178,7 @@ const batchExpandNavigation = async (
       nestedSearch !== undefined ? searchToMongo(nestedSearch, binding.targetFields, binding.targetKeyField) : undefined
     ]);
     const query = nested ? { $and: [filter, nested] } : filter;
-    const docs = await collection.find(query, { projection: navProjection }).toArray();
+    const docs = (await collection.find(query, { projection: navProjection }).toArray()).map(exactIntegers);
 
     const grouped = new Map<string, Record<string, unknown>[]>();
     for (const doc of docs) {
@@ -247,7 +271,7 @@ export const createMongoDal = (db: Db): DataAccessLayer => {
     new Set(ctx.fields.filter(f => f.isCollection && !f.isExpansion).map(f => f.fieldName));
 
   const queryCollection = async (ctx: ResourceContext, options?: CollectionQueryOptions): Promise<CollectionResult> => {
-    const collection = db.collection(ctx.resource);
+    const collection = collectionOf(db, ctx.resource);
 
     // Build MongoDB filter from $filter and $search: a document has to match both (OData 4.01 Protocol, $search).
     const filter =
@@ -301,7 +325,7 @@ export const createMongoDal = (db: Db): DataAccessLayer => {
 
     const collFields = collectionFieldSet(ctx);
     const docs = ((await cursor.toArray()) as Record<string, unknown>[]).map(d =>
-      coerceServedTypes(coerceCollections(d, collFields), ctx.fields)
+      coerceServedTypes(coerceCollections(exactIntegers(d), collFields), ctx.fields)
     );
 
     // $count — uses the same filter for accurate count
@@ -333,14 +357,14 @@ export const createMongoDal = (db: Db): DataAccessLayer => {
     keyValue: string,
     options?: { readonly $select?: string; readonly $expand?: ReadonlyArray<ExpandExpression> }
   ): Promise<SingleResult> => {
-    const collection = db.collection(ctx.resource);
+    const collection = collectionOf(db, ctx.resource);
     // Exclude expansion fields from projection — they are lazy, loaded via $expand
     const expansionNames = new Set(ctx.fields.filter(f => f.isExpansion).map(f => f.fieldName));
     const readProjection: Record<string, number> = { _id: 0 };
     for (const name of expansionNames) readProjection[name] = 0;
-    const doc = await collection.findOne({ [ctx.keyField]: keyValue }, { projection: readProjection });
+    const doc = await collection.findOne({ [ctx.keyField]: keyQueryValue(keyValue, keyTypeOf(ctx)) }, { projection: readProjection });
     if (!doc) return undefined;
-    coerceServedTypes(coerceCollections(doc as Record<string, unknown>, collectionFieldSet(ctx)), ctx.fields);
+    coerceServedTypes(coerceCollections(exactIntegers(doc), collectionFieldSet(ctx)), ctx.fields);
 
     // Apply $select
     let entity: EntityRecord = doc;
@@ -374,7 +398,7 @@ export const createMongoDal = (db: Db): DataAccessLayer => {
   };
 
   const insert = async (ctx: ResourceContext, record: Readonly<Record<string, unknown>>): Promise<EntityRecord> => {
-    const collection = db.collection(ctx.resource);
+    const collection = collectionOf(db, ctx.resource);
     // Store integer-served fields as true integers (the seed carries scale-0 decimals) so mongo's $filter/$orderby
     // and the served value agree — the same guarantee the SQLite/pg insert coercion gives.
     const stored = coerceServedTypes({ ...record }, ctx.fields);
@@ -384,16 +408,17 @@ export const createMongoDal = (db: Db): DataAccessLayer => {
   };
 
   const update = async (ctx: ResourceContext, keyValue: string, updates: Readonly<Record<string, unknown>>): Promise<SingleResult> => {
-    const collection = db.collection(ctx.resource);
-    const result = await collection.updateOne({ [ctx.keyField]: keyValue }, { $set: updates });
+    const collection = collectionOf(db, ctx.resource);
+    const key = keyQueryValue(keyValue, keyTypeOf(ctx));
+    const result = await collection.updateOne({ [ctx.keyField]: key }, { $set: updates });
     if (result.matchedCount === 0) return undefined;
-    const updated = await collection.findOne({ [ctx.keyField]: keyValue }, { projection: { _id: 0 } });
-    return updated as SingleResult;
+    const updated = await collection.findOne({ [ctx.keyField]: key }, { projection: { _id: 0 } });
+    return updated === null ? undefined : exactIntegers(updated);
   };
 
   const deleteByKey = async (ctx: ResourceContext, keyValue: string): Promise<boolean> => {
-    const collection = db.collection(ctx.resource);
-    const result = await collection.deleteOne({ [ctx.keyField]: keyValue });
+    const collection = collectionOf(db, ctx.resource);
+    const result = await collection.deleteOne({ [ctx.keyField]: keyQueryValue(keyValue, keyTypeOf(ctx)) });
     return result.deletedCount > 0;
   };
 

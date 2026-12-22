@@ -248,3 +248,23 @@ describe('filterToSql', () => {
     });
   });
 });
+
+describe('filterToSql — integer literals above 2^53', () => {
+  const values = (filter: string): ReadonlyArray<unknown> => filterToSql(filter, fields, 't').values;
+
+  it('binds the exact integer, not the nearest double', () => {
+    expect(values('ListPrice gt 16306586587758593')).toEqual([16306586587758593n]);
+    expect(values('ListPrice in (16306586587758593, 5)')).toEqual([16306586587758593n, 5]);
+    expect(values('ListPrice eq -16306586587758593')).toEqual([-16306586587758593n]);
+  });
+
+  it('binds an integer within the safe range as the number it always was', () => {
+    expect(values('ListPrice gt 9007199254740991')).toEqual([9007199254740991]);
+    expect(values('ListPrice gt 200000')).toEqual([200000]);
+  });
+
+  it('refuses an integer no Edm.Int64 can hold, as a $filter error', () => {
+    expect(() => values('ListPrice gt 9223372036854775808')).toThrow(/\$filter.*Edm\.Int64/);
+    expect(values('ListPrice le 9223372036854775807')).toEqual([9223372036854775807n]);
+  });
+});

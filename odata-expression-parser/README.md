@@ -126,7 +126,7 @@ Tags/all(t: t eq 'luxury')
 ### Literal Types
 
 - Strings: `'Austin'`
-- Numbers: `200000`, `3.14`
+- Numbers: `200000`, `3.14`, and integers up to `Edm.Int64` such as `16306586587758593` (see [Integers Above 2^53](#integers-above-253))
 - Booleans: `true`, `false`
 - Null: `null`
 - Dates: `2024-01-15`
@@ -151,6 +151,25 @@ The parser produces a `FilterExpression` discriminated union:
 | `LiteralExpr` | Literal value with data type |
 | `PropertyExpr` | Property path reference |
 | `CollectionExpr` | Collection of expressions (for `in` operator) |
+
+### Integers Above 2^53
+
+A number literal becomes a `LiteralExpr` whose `value` is a JavaScript number, which holds integers exactly only up to
+`Number.MAX_SAFE_INTEGER` (2^53 - 1). An `Edm.Int64` reaches 9223372036854775807, so an integer literal outside the
+safe range also carries its digits in `exact`:
+
+```typescript
+parseFilter('EntityEventSequence gt 200000').right;
+// { type: 'literal', value: 200000, dataType: 'number' }  (unchanged: no `exact`)
+
+parseFilter('EntityEventSequence gt 16306586587758593').right;
+// { type: 'literal', value: 16306586587758592, dataType: 'number', exact: '16306586587758593' }
+```
+
+`exact` is a string in canonical form (an optional `-`, no leading zeros), so the AST stays plain JSON. Read it with
+`BigInt(literal.exact)` when the comparison has to be exact; `value` is the nearest number, as it was before `exact`
+existed. Integers within the safe range and numbers with a fraction never carry it. `astToFilterString` writes
+`exact` back, so a round trip keeps every digit.
 
 ## AST Serializer
 

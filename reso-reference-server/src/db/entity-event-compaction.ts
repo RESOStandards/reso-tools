@@ -89,19 +89,24 @@ export const createMongoCompactionRunner = (db: Db): CompactionRunner => ({
   compact: async (): Promise<number> => {
     const latestEvents = await db
       .collection('EntityEvent')
-      .aggregate([
-        {
-          $group: {
-            _id: { rn: '$ResourceName', rk: '$ResourceRecordKey' },
-            maxSeq: { $max: '$EntityEventSequence' }
+      .aggregate(
+        [
+          {
+            $group: {
+              _id: { rn: '$ResourceName', rk: '$ResourceRecordKey' },
+              maxSeq: { $max: '$EntityEventSequence' }
+            }
           }
-        }
-      ])
+        ],
+        // 64-bit sequences are read as bigints: read as JavaScript numbers, those above 2^53 would be rounded, and
+        // the delete below would then remove the very events it means to keep.
+        { useBigInt64: true }
+      )
       .toArray();
 
     if (latestEvents.length === 0) return 0;
 
-    const keepSequences = (latestEvents as ReadonlyArray<Document>).map(e => e.maxSeq as number);
+    const keepSequences = (latestEvents as ReadonlyArray<Document>).map((e): unknown => e.maxSeq);
     const result = await db.collection('EntityEvent').deleteMany({
       EntityEventSequence: { $nin: keepSequences }
     });
