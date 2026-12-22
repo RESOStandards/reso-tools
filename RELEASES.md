@@ -34,6 +34,19 @@
   testing rules. `warnings` is a new field beside `variations`, present only when there is one, and every other
   field of the report is as it was.
 
+### Security updates
+
+- **Dependencies are updated for every advisory `npm audit` reported,** eight packages in all, and it now reports
+  none. No update was published after 2026-12-14, so none is newer than seven days.
+- **The reference server's MongoDB driver moves from 6 to 7** (7.9.1). The server uses none of the interfaces
+  version 7 removed. The driver now needs Node.js 20.19 or later, which the server's own Node.js 22 requirement
+  already covers.
+- **The MCP server moves from zod 3 to zod 4** (4.6.6), the update the previous round left for later. Tools, their
+  arguments and what is accepted or refused are as they were. Two things a client can see differ: a tool's input
+  schema no longer carries `additionalProperties: false` at its top level and marks the keys of an object argument
+  as strings, and the wording of an invalid-argument message is zod 4's.
+- **Vite stays on 6** (6.4.6), and `fast-xml-parser`, which reads `$metadata`, moves to 5.12.1.
+
 ## MCP Server 0.8.0 – 2026-11-19
 
 `reso-mcp-server 0.8.0`

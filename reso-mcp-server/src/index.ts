@@ -47,7 +47,9 @@ const jsonPropToZod = (prop: Record<string, unknown>): z.ZodTypeAny => {
     // applies to object/array — XML-text harnesses serialize structured args as
     // JSON strings. We accept either form and parse on the way in.
     case 'object':
-      return z.preprocess(v => (typeof v === 'string' ? JSON.parse(v) : v), z.record(z.unknown())).describe(String(prop.description ?? ''));
+      return z
+        .preprocess(v => (typeof v === 'string' ? JSON.parse(v) : v), z.record(z.string(), z.unknown()))
+        .describe(String(prop.description ?? ''));
     case 'array':
       return z.preprocess(v => (typeof v === 'string' ? JSON.parse(v) : v), z.array(z.string())).describe(String(prop.description ?? ''));
     default:
