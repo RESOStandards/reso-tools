@@ -84,7 +84,9 @@ describe('the SQLite layer', () => {
     const db = {
       prepare: (sql: string) => {
         queries.push(sql);
-        return { all: () => [], get: () => ({ __total_count: 0 }) };
+        // The layer asks each statement for exact integers (bigints) before it runs it.
+        const statement = { all: () => [], get: () => ({ __total_count: 0 }), safeIntegers: () => statement };
+        return statement;
       }
     } as unknown as Database.Database;
     return { dal: createSqliteDal(db), queries };

@@ -6,6 +6,7 @@
  * EntityEventWriter that handles sequence generation and persistence.
  */
 
+import { formatKeyLiteral, keyTypeOf } from '../metadata/keys.js';
 import type { DataAccessLayer, EntityRecord, ResourceContext, SingleResult } from './data-access.js';
 
 /** Writes a single EntityEvent record to the underlying store. */
@@ -84,9 +85,12 @@ export interface EntityEventConfig {
  */
 const UNLOGGED_RESOURCES: ReadonlySet<string> = new Set(['EntityEvent', 'EntityEventSubscription']);
 
-/** Builds a ResourceRecordUrl for a given resource and key. */
-const buildResourceRecordUrl = (baseUrl: string, resourceName: string, key: string): string =>
-  `${baseUrl}/${resourceName}('${encodeURIComponent(key)}')`;
+/**
+ * Builds a ResourceRecordUrl for a record. The key is a literal of the key property's Edm type: a numeric key is
+ * bare, a string key is in single quotes with any single quote inside it doubled.
+ */
+const buildResourceRecordUrl = (baseUrl: string, ctx: ResourceContext, key: string): string =>
+  `${baseUrl}/${ctx.resource}(${encodeURIComponent(formatKeyLiteral(key, keyTypeOf(ctx)))})`;
 
 /**
  * Wraps a DataAccessLayer to automatically write EntityEvent records after
@@ -98,12 +102,13 @@ const buildResourceRecordUrl = (baseUrl: string, resourceName: string, key: stri
  */
 export const createEntityEventDal = (inner: DataAccessLayer, writer: EntityEventWriter, config: EntityEventConfig): DataAccessLayer => {
   const maybeWriteEvent = async (
-    resourceName: string,
+    ctx: ResourceContext,
     key: string,
     action: RecordChange['action'],
     changes: Readonly<Record<string, unknown>>
   ): Promise<void> => {
-    const url = config.includeResourceRecordUrl ? buildResourceRecordUrl(config.baseUrl, resourceName, key) : undefined;
+    const resourceName = ctx.resource;
+    const url = config.includeResourceRecordUrl ? buildResourceRecordUrl(config.baseUrl, ctx, key) : undefined;
     if (config.eventTypes === undefined) await writer.writeEvent(resourceName, key, url);
     else await writer.writeEvent(resourceName, key, url, config.eventTypes({ action, resourceName, resourceRecordKey: key, changes }));
     config.onEvent?.();
@@ -118,7 +123,7 @@ export const createEntityEventDal = (inner: DataAccessLayer, writer: EntityEvent
       const result = await inner.insert(ctx, record);
       if (!UNLOGGED_RESOURCES.has(ctx.resource)) {
         const key = String(result[ctx.keyField] ?? '');
-        await maybeWriteEvent(ctx.resource, key, 'create', record);
+        await maybeWriteEvent(ctx, key, 'create', record);
       }
       return result;
     },
@@ -126,7 +131,7 @@ export const createEntityEventDal = (inner: DataAccessLayer, writer: EntityEvent
     update: async (ctx: ResourceContext, keyValue: string, updates: Readonly<Record<string, unknown>>): Promise<SingleResult> => {
       const result = await inner.update(ctx, keyValue, updates);
       if (result !== undefined && !UNLOGGED_RESOURCES.has(ctx.resource)) {
-        await maybeWriteEvent(ctx.resource, keyValue, 'update', updates);
+        await maybeWriteEvent(ctx, keyValue, 'update', updates);
       }
       return result;
     },
@@ -134,7 +139,7 @@ export const createEntityEventDal = (inner: DataAccessLayer, writer: EntityEvent
     deleteByKey: async (ctx: ResourceContext, keyValue: string): Promise<boolean> => {
       const deleted = await inner.deleteByKey(ctx, keyValue);
       if (deleted && !UNLOGGED_RESOURCES.has(ctx.resource)) {
-        await maybeWriteEvent(ctx.resource, keyValue, 'delete', {});
+        await maybeWriteEvent(ctx, keyValue, 'delete', {});
       }
       return deleted;
     },

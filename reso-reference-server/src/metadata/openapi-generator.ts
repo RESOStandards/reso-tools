@@ -1,3 +1,5 @@
+import { isIntegerType, isNumericType } from './edm-types.js';
+import { keyTypeOf } from './keys.js';
 import { getFieldsForResource, getKeyFieldForResource, isEnumType } from './loader.js';
 import type { ResoField, ResoMetadata } from './types.js';
 
@@ -49,8 +51,19 @@ const buildSchemaProperties = (fields: ReadonlyArray<ResoField>): Record<string,
     })
   );
 
-/** Generates CRUD path operations for a resource. */
-const buildResourcePaths = (resource: string, keyField: string): Record<string, unknown> => {
+/** The schema of a key as a path parameter, by the key property's served Edm type. */
+const keyParameterSchema = (keyType: string): Record<string, unknown> =>
+  isIntegerType(keyType)
+    ? { type: 'integer', ...(keyType === 'Edm.Int64' && { format: 'int64' }) }
+    : isNumericType(keyType)
+      ? { type: 'number' }
+      : { type: 'string' };
+
+/**
+ * Generates CRUD path operations for a resource. The key in the path is a literal of the key property's type: a
+ * numeric key is bare, `/EntityEvent({EntityEventSequence})`, and any other key is quoted, `/Property('{ListingKey}')`.
+ */
+const buildResourcePaths = (resource: string, keyField: string, keyType: string): Record<string, unknown> => {
   const schemaRef = `#/components/schemas/${resource}`;
 
   const collectionSchema = {
@@ -150,7 +163,7 @@ const buildResourcePaths = (resource: string, keyField: string): Record<string, 
         }
       }
     },
-    [`/${resource}('{${keyField}}')`]: {
+    [`/${resource}(${isNumericType(keyType) ? `{${keyField}}` : `'{${keyField}}'`})`]: {
       get: {
         tags: [resource],
         summary: `Get a ${resource} record by key`,
@@ -159,7 +172,7 @@ const buildResourcePaths = (resource: string, keyField: string): Record<string, 
             name: keyField,
             in: 'path',
             required: true,
-            schema: { type: 'string' }
+            schema: keyParameterSchema(keyType)
           },
           {
             name: '$select',
@@ -190,7 +203,7 @@ const buildResourcePaths = (resource: string, keyField: string): Record<string, 
             name: keyField,
             in: 'path',
             required: true,
-            schema: { type: 'string' }
+            schema: keyParameterSchema(keyType)
           },
           {
             name: 'Prefer',
@@ -224,7 +237,7 @@ const buildResourcePaths = (resource: string, keyField: string): Record<string, 
             name: keyField,
             in: 'path',
             required: true,
-            schema: { type: 'string' }
+            schema: keyParameterSchema(keyType)
           }
         ],
         responses: {
@@ -253,7 +266,7 @@ export const generateOpenApiSpec = (
     const keyField = getKeyFieldForResource(resource);
     if (!keyField || fields.length === 0) continue;
 
-    const resourcePaths = buildResourcePaths(resource, keyField);
+    const resourcePaths = buildResourcePaths(resource, keyField, keyTypeOf({ keyField, fields }));
     Object.assign(paths, resourcePaths);
 
     schemas[resource] = {

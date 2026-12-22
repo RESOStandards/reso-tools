@@ -34,7 +34,7 @@ export const astToFilterString = (expr: FilterExpression): string => {
     case 'literal': {
       if (expr.value === null) return 'null';
       if (expr.dataType === 'boolean') return String(expr.value);
-      if (expr.dataType === 'number') return String(expr.value);
+      if (expr.dataType === 'number') return expr.exact ?? String(expr.value);
       if (expr.dataType === 'string') return `'${String(expr.value).replace(/'/g, "''")}'`;
       if (expr.dataType === 'duration') return `duration'${expr.value}'`;
       if (expr.dataType === 'enum') return String(expr.value);

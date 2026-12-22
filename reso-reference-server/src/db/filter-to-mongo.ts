@@ -14,6 +14,7 @@
 import { parseFilter } from '@reso-standards/odata-expression-parser';
 import type { FilterExpression } from '@reso-standards/odata-expression-parser';
 import type { ResoField } from '../metadata/types.js';
+import { literalValue } from './filter-literals.js';
 
 /** Result of translating a $filter expression to a MongoDB query. */
 export interface FilterMongoResult {
@@ -132,7 +133,7 @@ export const filterToMongo = (filterString: string, fields: ReadonlyArray<ResoFi
         const extractLambdaValues = (pred: FilterExpression): unknown[] => {
           if (pred.type === 'comparison' && pred.operator === 'eq') {
             const literal = pred.left.type === 'literal' ? pred.left : pred.right.type === 'literal' ? pred.right : null;
-            if (literal?.type === 'literal') return [literal.value];
+            if (literal?.type === 'literal') return [literalValue(literal)];
           }
           if (pred.type === 'logical' && (pred.operator === 'or' || pred.operator === 'and')) {
             return [...extractLambdaValues(pred.left), ...extractLambdaValues(pred.right)];
@@ -254,7 +255,7 @@ export const filterToMongo = (filterString: string, fields: ReadonlyArray<ResoFi
       }
 
       case 'literal':
-        return expr.value;
+        return literalValue(expr);
 
       case 'arithmetic': {
         const mongoOp = ARITHMETIC_OPS[expr.operator];
@@ -412,7 +413,7 @@ export const filterToMongo = (filterString: string, fields: ReadonlyArray<ResoFi
 
   /** Extract a literal value from an expression. */
   const toLiteralValue = (expr: FilterExpression): unknown => {
-    if (expr.type === 'literal') return expr.value;
+    if (expr.type === 'literal') return literalValue(expr);
     if (expr.type === 'property') {
       validateField(expr.name);
       // When used as a value in native query, this shouldn't happen —

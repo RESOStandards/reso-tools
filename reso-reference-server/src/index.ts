@@ -16,6 +16,7 @@ import { getFieldsForResource, getKeyFieldForResource, getLookupsForType, isEnum
 import { seedLookups } from './metadata/lookup-seeder.js';
 import { generateOpenApiSpec } from './metadata/openapi-generator.js';
 import { resolveBaseUrl } from './odata/base-url.js';
+import { exactIntegerReviver, exactJson } from './odata/json-format.js';
 import { createODataRouter } from './odata/router.js';
 import { describeProxyFailure, proxyFailureLogLine } from './proxy-failure.js';
 import { MAX_PROXY_REDIRECTS, createProxyPolicy, isRedirect, parseServiceRoots, redirectedMethod } from './proxy-policy.js';
@@ -83,6 +84,9 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   console.log(`  Backend: ${config.dbBackend}`);
   console.log(`  Enum mode: ${config.enumMode}`);
   console.log(`  EntityEvent: ${config.entityEvent ? 'enabled' : 'disabled'}`);
+  if (config.entityEventSequenceStart !== undefined) {
+    console.log(`  EntityEvent sequence starts at: ${config.entityEventSequenceStart}`);
+  }
   console.log(`  Metadata: ${config.metadataPath}`);
 
   // Where /api/proxy may forward to, checked now so a bad root stops the server at start (reso-tools #424).
@@ -180,7 +184,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       client.close();
     };
     if (config.entityEvent) {
-      const { createMongoEntityEventWriter } = await import('./db/entity-event-writers.js');
+      const { createMongoEntityEventWriter, startMongoSequenceAt } = await import('./db/entity-event-writers.js');
+      if (config.entityEventSequenceStart !== undefined) await startMongoSequenceAt(db, config.entityEventSequenceStart);
       const { createMongoCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createMongoEntityEventWriter(db), {
         baseUrl: config.baseUrl,
@@ -219,7 +224,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       sqliteDb.close();
     };
     if (config.entityEvent) {
-      const { createSqliteEntityEventWriter } = await import('./db/entity-event-writers.js');
+      const { createSqliteEntityEventWriter, startSqliteSequenceAt } = await import('./db/entity-event-writers.js');
+      if (config.entityEventSequenceStart !== undefined) startSqliteSequenceAt(sqliteDb, config.entityEventSequenceStart);
       const { createSqliteCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createSqliteEntityEventWriter(sqliteDb), {
         baseUrl: config.baseUrl,
@@ -254,7 +260,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       pool.end();
     };
     if (config.entityEvent) {
-      const { createPostgresEntityEventWriter } = await import('./db/entity-event-writers.js');
+      const { createPostgresEntityEventWriter, startPostgresSequenceAt } = await import('./db/entity-event-writers.js');
+      if (config.entityEventSequenceStart !== undefined) await startPostgresSequenceAt(pool, config.entityEventSequenceStart);
       const { createPostgresCompactionRunner } = await import('./db/entity-event-compaction.js');
       dal = createEntityEventDal(dal, createPostgresEntityEventWriter(pool), {
         baseUrl: config.baseUrl,
@@ -301,7 +308,8 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   // response links (@odata.context, @odata.nextLink, …) reflect the PUBLIC origin behind a proxy without any
   // static base-URL config. See resolveBaseUrl in odata/base-url.ts.
   app.set('trust proxy', true);
-  app.use(express.json({ limit: '10mb' }));
+  // The reviver keeps an integer above 2^53 exact (a bigint) instead of letting JSON.parse round it.
+  app.use(express.json({ limit: '10mb', reviver: exactIntegerReviver }));
   app.use(express.urlencoded({ extended: false }));
 
   // OData version + CORS headers
@@ -511,7 +519,7 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
       const requestBody = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)
         ? req.headers['content-type']?.includes('application/x-www-form-urlencoded')
           ? new URLSearchParams(req.body as Record<string, string>).toString()
-          : JSON.stringify(req.body)
+          : JSON.stringify(exactJson(req.body))
         : undefined;
       const firstOrigin = decision.url.origin;
       const { Authorization: _credentials, ...withoutCredentials } = headers;

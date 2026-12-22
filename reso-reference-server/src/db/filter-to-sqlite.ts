@@ -10,6 +10,7 @@
 import { parseFilter } from '@reso-standards/odata-expression-parser';
 import type { FilterExpression } from '@reso-standards/odata-expression-parser';
 import type { ResoField } from '../metadata/types.js';
+import { literalValue } from './filter-literals.js';
 import type { FilterSqlResult } from './filter-to-sql.js';
 
 /** Escape LIKE wildcard characters so they match literally. */
@@ -115,7 +116,7 @@ export const filterToSqlite = (
       case 'literal': {
         if (expr.value === null) return 'NULL';
         if (typeof expr.value === 'boolean') return expr.value ? '1' : '0';
-        return addParam(expr.value);
+        return addParam(literalValue(expr));
       }
 
       case 'property': {
@@ -144,7 +145,7 @@ export const filterToSqlite = (
         const extractValues = (pred: FilterExpression): unknown[] => {
           if (pred.type === 'comparison' && pred.operator === 'eq') {
             const literal = pred.left.type === 'literal' ? pred.left : pred.right.type === 'literal' ? pred.right : null;
-            if (literal?.type === 'literal') return [literal.value];
+            if (literal?.type === 'literal') return [literalValue(literal)];
           }
           if (pred.type === 'logical' && pred.operator === 'or') {
             return [...extractValues(pred.left), ...extractValues(pred.right)];
