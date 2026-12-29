@@ -110,7 +110,9 @@ export const generateEntityEventComplianceReport = (
       }))
   }));
 
-  const outcome = report.summary.failed === 0 ? 'passed' : 'failed';
+  // A run that validated no events tested no record, so it fails even when every scenario passed: the rule the
+  // pipeline's scenario step applies (sdk/entity-event.ts), so this report cannot say passed where the run failed.
+  const outcome = report.summary.failed === 0 && report.dataValidation.eventsValidated > 0 ? 'passed' : 'failed';
 
   return {
     description: 'EntityEvent (RCP-027)',

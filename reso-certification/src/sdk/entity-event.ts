@@ -198,8 +198,13 @@ const runTests = (config: EntityEventConfig): PipelineStep<EntityEventContext> =
   }
 });
 
-/** Write generic and detailed compliance reports. */
-const writeComplianceReports = (config: EntityEventConfig): PipelineStep<EntityEventContext> => ({
+/**
+ * Write generic and detailed compliance reports.
+ *
+ * Exported so the report's verdict can be tested against the steps it reports on, as the DD writer is: the pipeline
+ * returns only `{ run }`, so a test cannot otherwise reach this step.
+ */
+export const writeComplianceReports = (config: EntityEventConfig): PipelineStep<EntityEventContext> => ({
   name: 'Write reports',
   run: async (ctx, onProgress) => {
     // outputPath is prepped by runEntityEventCompliance before the
@@ -223,7 +228,9 @@ const writeComplianceReports = (config: EntityEventConfig): PipelineStep<EntityE
 
     const steps = (ctx.pipelineSteps as ReadonlyArray<StepResult>) ?? [];
     const pipelineResult = {
-      status: testReport.summary.failed > 0 ? ('failed' as const) : ('passed' as const),
+      // A run with no failing scenario still failed when a step did, as Add/Edit's report says: the scenario step
+      // fails a run that validated no events, and the report must not say passed beside that step.
+      status: testReport.summary.failed > 0 || steps.some(step => step.status === 'failed') ? ('failed' as const) : ('passed' as const),
       endorsement: 'entity-event',
       steps,
       context: contextWithReports,
