@@ -265,3 +265,21 @@ describe('filterToMongo', () => {
     });
   });
 });
+
+describe('filterToMongo — integer literals above 2^53', () => {
+  const query = (filter: string): Record<string, unknown> => filterToMongo(filter, fields).query;
+
+  it('compares with the exact integer (a bigint, stored and compared as a 64-bit integer), not the nearest double', () => {
+    expect(query('ListPrice gt 16306586587758593')).toEqual({ ListPrice: { $gt: 16306586587758593n } });
+    expect(query('ListPrice eq 16306586587758593')).toEqual({ ListPrice: 16306586587758593n });
+    expect(query('ListPrice in (16306586587758593, 5)')).toEqual({ ListPrice: { $in: [16306586587758593n, 5] } });
+  });
+
+  it('compares with an integer within the safe range as the number it always was', () => {
+    expect(query('ListPrice gt 9007199254740991')).toEqual({ ListPrice: { $gt: 9007199254740991 } });
+  });
+
+  it('refuses an integer no Edm.Int64 can hold, as a $filter error', () => {
+    expect(() => query('ListPrice gt 9223372036854775808')).toThrow(/\$filter.*Edm\.Int64/);
+  });
+});

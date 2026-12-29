@@ -5,7 +5,7 @@
  * so that certification test scenarios require no changes.
  */
 
-import { type ResilienceSession, buildUri, createClient } from '@reso-standards/reso-client';
+import { type KeyValue, type ResilienceSession, buildUri, createClient } from '@reso-standards/reso-client';
 import type { ODataResponse } from './types.js';
 
 /** Options for making an OData HTTP request. */
@@ -56,12 +56,16 @@ export const odataRequest = async (
 
 /**
  * Builds an OData resource URL with optional key syntax.
- * The key value is URI-encoded to handle special characters safely.
  *
- * Without a key: `https://api.reso.org/Property`
- * With a key:    `https://api.reso.org/Property('12345')`
+ * The key is written from `keyType`, the Edm type its property has in the server's metadata: a
+ * numeric key without quotes, a string key in single quotes with any quote inside it doubled. The
+ * value is percent-encoded. With no type the key is written in quotes.
+ *
+ * Without a key:        `https://api.reso.org/Property`
+ * With a string key:    `https://api.reso.org/Property('12345')`
+ * With a numeric key:   `https://api.reso.org/EntityEvent(12345)`
  */
-export const buildResourceUrl = (serverUrl: string, resource: string, key?: string): string => {
+export const buildResourceUrl = (serverUrl: string, resource: string, key?: KeyValue, keyType?: string): string => {
   const builder = buildUri(serverUrl.replace(/\/$/, ''), resource);
-  return key ? builder.key(key).build() : builder.build();
+  return key !== undefined && key !== '' ? builder.key(key, keyType).build() : builder.build();
 };

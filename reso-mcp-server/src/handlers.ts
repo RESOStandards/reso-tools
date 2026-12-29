@@ -486,6 +486,8 @@ export const handleUpdate = async (args: Record<string, unknown>): Promise<Handl
 
   const client = await clientFor(url, args as AuthArgs);
 
+  // The SDK reads the key's type from the server's metadata, so a numeric key is written without quotes and a string
+  // key in quotes, and it refuses the write, sending nothing, when the metadata does not settle the type.
   // ifMatch is the reason this goes through the SDK's write helper rather than a raw PATCH. Passing
   // the ETag from the record as read turns a blind overwrite into a conditional one, so an edit made
   // by someone else in between is refused instead of silently lost.

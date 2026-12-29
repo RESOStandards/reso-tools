@@ -12,6 +12,8 @@
 
 import type { ExpandExpression } from '@reso-standards/odata-expression-parser';
 import type Database from 'better-sqlite3';
+import { narrowInteger } from '../metadata/edm-types.js';
+import { formatKeyLiteral, keyQueryValue, keyTypeOf } from '../metadata/keys.js';
 import type { ResoField } from '../metadata/types.js';
 import type {
   CollectionQueryOptions,
@@ -55,8 +57,11 @@ const serializeValue = (value: unknown, field: ResoField): unknown => {
 const deserializeSqliteRow = (row: Record<string, unknown>, fields: ReadonlyArray<ResoField>): Record<string, unknown> => {
   const fieldMap = new Map(fields.map(f => [f.fieldName, f]));
   const coerced: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(row)) {
+  for (const [key, raw] of Object.entries(row)) {
     const field = fieldMap.get(key);
+    // Statements read integers as bigints (see `prepare`), so none is rounded on the way out of the database. One
+    // that a number holds exactly becomes a number again here, as it always was.
+    const value = typeof raw === 'bigint' ? narrowInteger(raw) : raw;
     if (field?.type === 'Edm.Boolean' && typeof value === 'number') {
       coerced[key] = value !== 0;
     } else {
@@ -65,6 +70,13 @@ const deserializeSqliteRow = (row: Record<string, unknown>, fields: ReadonlyArra
   }
   return deserializeRow(coerced, fields);
 };
+
+/**
+ * A statement that returns rows. SQLite integers are 64-bit, and better-sqlite3 hands them back as JavaScript numbers
+ * unless asked for bigints, which rounds any integer above 2^53. Row-returning statements ask for bigints, and
+ * `deserializeSqliteRow` turns each one a number holds exactly back into a number.
+ */
+const prepare = (database: Database.Database, sql: string): Database.Statement => database.prepare(sql).safeIntegers(true);
 
 /** Parse a $select string into an array of field names. */
 const parseSelect = (select: string): ReadonlyArray<string> =>
@@ -370,7 +382,7 @@ const resolveChildExpand = (
       values = [...values, ...nestedSql.values];
     }
 
-    const rows = database.prepare(sql).all(...values) as Record<string, unknown>[];
+    const rows = prepare(database, sql).all(...values) as Record<string, unknown>[];
     const grouped = new Map<string, Record<string, unknown>[]>();
 
     for (const row of rows) {
@@ -560,7 +572,7 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
 
       const sql = `WITH ${cteAlias} AS (${cteSql}) ${outerSql}`;
 
-      const rows = db.prepare(sql).all(...values) as Record<string, unknown>[];
+      const rows = prepare(db, sql).all(...values) as Record<string, unknown>[];
 
       let count: number | undefined;
       if (options?.$count && rows.length > 0) {
@@ -590,14 +602,14 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
       .filter(s => s.length > 0)
       .join(' ');
 
-    const rows = db.prepare(sql).all(...values) as Record<string, unknown>[];
+    const rows = prepare(db, sql).all(...values) as Record<string, unknown>[];
 
     let count: number | undefined;
     if (options?.$count && rows.length > 0) {
       count = Number(rows[0].__total_count);
     } else if (options?.$count && rows.length === 0) {
       const countSql = ['SELECT COUNT(*) AS cnt', `FROM "${ctx.resource}" ${parentAlias}`, whereClause].filter(s => s.length > 0).join(' ');
-      const countRow = db.prepare(countSql).get(...filterValues) as Record<string, unknown> | undefined;
+      const countRow = prepare(db, countSql).get(...filterValues) as Record<string, unknown> | undefined;
       count = Number(countRow?.cnt ?? 0);
     }
 
@@ -616,7 +628,8 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
   ): Promise<SingleResult> => {
     if (options?.$expand) {
       const result = await queryCollection(ctx, {
-        $filter: `${ctx.keyField} eq '${keyValue.replace(/'/g, "''")}'`,
+        // The key as a literal of its type: a numeric key is compared as a number, not as a quoted string.
+        $filter: `${ctx.keyField} eq ${formatKeyLiteral(keyValue, keyTypeOf(ctx))}`,
         $select: options.$select,
         $expand: options.$expand,
         $top: 1
@@ -629,7 +642,7 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
     const selectCols = buildSelectColumns(dataFields, ctx.keyField, options?.$select, parentAlias);
 
     const sql = `SELECT ${selectCols.join(', ')} FROM "${ctx.resource}" ${parentAlias} WHERE ${parentAlias}."${ctx.keyField}" = ?`;
-    const row = db.prepare(sql).get(keyValue) as Record<string, unknown> | undefined;
+    const row = prepare(db, sql).get(keyQueryValue(keyValue, keyTypeOf(ctx))) as Record<string, unknown> | undefined;
 
     if (!row) return undefined;
 
@@ -649,7 +662,7 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
     });
 
     const sql = `INSERT INTO "${ctx.resource}" (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING *`;
-    const row = db.prepare(sql).get(...values) as Record<string, unknown>;
+    const row = prepare(db, sql).get(...values) as Record<string, unknown>;
     return deserializeSqliteRow(row, [...ctx.fields]);
   };
 
@@ -666,10 +679,10 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
       const field = fieldMap.get(key)!;
       return serializeValue(value, field);
     });
-    values.push(keyValue);
+    values.push(keyQueryValue(keyValue, keyTypeOf(ctx)));
 
     const sql = `UPDATE "${ctx.resource}" SET ${setClauses.join(', ')} WHERE "${ctx.keyField}" = ? RETURNING *`;
-    const row = db.prepare(sql).get(...values) as Record<string, unknown> | undefined;
+    const row = prepare(db, sql).get(...values) as Record<string, unknown> | undefined;
 
     if (!row) return undefined;
     return deserializeSqliteRow(row, [...ctx.fields]);
@@ -677,7 +690,7 @@ export const createSqliteDal = (db: Database.Database): DataAccessLayer => {
 
   const deleteByKey = async (ctx: ResourceContext, keyValue: string): Promise<boolean> => {
     const sql = `DELETE FROM "${ctx.resource}" WHERE "${ctx.keyField}" = ?`;
-    const result = db.prepare(sql).run(keyValue);
+    const result = db.prepare(sql).run(keyQueryValue(keyValue, keyTypeOf(ctx)));
     return result.changes > 0;
   };
 

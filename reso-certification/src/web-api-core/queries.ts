@@ -4,6 +4,7 @@
  * Builds the correct OData URL for each scenario type from resolved TestParams.
  */
 
+import { buildResourceUrl } from '../test-runner/client.js';
 import type { TestParams } from './sampling.js';
 import type {
   CollectionScenario,
@@ -26,6 +27,7 @@ export interface QuerySpec {
 
 /** Resolve a param reference (e.g., 'integerValueLow') to its actual value. */
 const resolveParam = (params: TestParams, paramName: string): string | number | undefined => {
+  // An integer above 2^53 arrives here as its digits in a string, and is written into the filter digit for digit.
   if (paramName === 'now') return 'now()';
   return (params as unknown as Record<string, string | number | undefined>)[paramName];
 };
@@ -33,6 +35,10 @@ const resolveParam = (params: TestParams, paramName: string): string | number | 
 /** Resolve a field param to the actual field name. */
 const resolveField = (params: TestParams, fieldParam: string): string | undefined =>
   (params as unknown as Record<string, string | undefined>)[fieldParam];
+
+/** OData string literal: wrap in single quotes, doubling any embedded single quote (OData 4.01). A member
+ *  value with an apostrophe (common in local MLS values) would otherwise emit malformed OData. */
+const odataString = (value: string | number): string => `'${String(value).replace(/'/g, "''")}'`;
 
 /** Format a value for an OData $filter expression. */
 const formatFilterValue = (value: string | number | undefined, dataType: string): string => {
@@ -42,12 +48,8 @@ const formatFilterValue = (value: string | number | undefined, dataType: string)
   if (dataType === 'decimal') return String(value);
   if (dataType === 'date') return String(value);
   if (dataType === 'datetime') return String(value);
-  return `'${String(value)}'`;
+  return odataString(value);
 };
-
-/** OData string literal: wrap in single quotes, doubling any embedded single quote (OData 4.01). A member
- *  value with an apostrophe (common in local MLS values) would otherwise emit malformed OData. */
-const odataString = (value: string | number): string => `'${String(value).replace(/'/g, "''")}'`;
 
 /**
  * The record-derived value set for a scenario whose operator can be made GUARANTEED-MATCH by querying over ONE
@@ -238,7 +240,7 @@ const buildInOperatorUrl = (
 // nothing: select-all still returns SLV / LegacyODataValue WHEN the provider declares them (for the report-only
 // value classification), and can never 400 on their absence.
 export const buildLookupUrl = (serverUrl: string, lookupName: string): string =>
-  `${serverUrl}/Lookup?$filter=${encodeURIComponent(`LookupName eq '${lookupName}'`)}`;
+  `${serverUrl}/Lookup?$filter=${encodeURIComponent(`LookupName eq ${odataString(lookupName)}`)}`;
 
 const buildExpandUrl = (serverUrl: string, resource: string, params: TestParams, scenario: ExpandScenario): QuerySpec | undefined => {
   const expandField = resolveField(params, scenario.fieldParam);
@@ -269,7 +271,9 @@ const buildStructuralUrl = (serverUrl: string, resource: string, params: TestPar
     case 'service-document':
       return { url: serverUrl, selectFields: [] };
     case 'fetch-by-key':
-      return { url: `${serverUrl}/${resource}('${params.keyValue}')`, selectFields: [params.keyField] };
+      // The key is written from its type in the server's metadata: Resource(123) for a numeric key,
+      // Resource('abc') for a string key (Web API Core 2.5.3: "How the key is referenced depends on its type").
+      return { url: buildResourceUrl(serverUrl, resource, params.keyValue, params.keyType), selectFields: [params.keyField] };
     case 'select': {
       // Project a MULTI-field list (key + a sampled data field), not just the key. A key-only $select degenerates
       // to "a key projection returns rows" and can't catch a server that mishandles a real multi-field projection.

@@ -24,6 +24,24 @@ export { astToFilterString } from './serializer.js';
 export { tokenize } from './lexer.js';
 export { parseExpand, ExpandParseError } from './expand-parser.js';
 export { parseSearch, searchParseError, isSearchParseError } from './search-parser.js';
+export {
+  EDM_STRING,
+  INTEGER_TYPES,
+  NUMERIC_TYPES,
+  isIntegerType,
+  isNumericType,
+  integerRange,
+  literalForm,
+  formatLiteral,
+  encodeLiteral,
+  formatKeyPredicate,
+  formatLiteralList,
+  parseLiteral,
+  isValidLiteral,
+  parseKeyPredicate,
+  keyFromEntityUrl
+} from './literal.js';
+export type { LiteralValue, LiteralForm, LiteralResult, KeyPredicateResult } from './literal.js';
 export type { SearchExpression } from './search-parser.js';
 export type {
   FilterExpression,

@@ -1,11 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseKeyFromUrl } from '@reso-standards/reso-client';
 import {
   buildResourceUrl,
   buildScenarioResult,
+  exactBody,
   extractPrimaryKey,
   fetchMetadata,
   getEntityType,
+  keyTypeOf,
   loadMetadataFromFile,
   makeSchemaAssertion,
   odataRequest,
@@ -119,12 +122,12 @@ export const runAllScenarios = async (config: TestConfig): Promise<TestReport> =
   if (stopped !== undefined) {
     // The records it created are cleaned up before the reason it stopped is reported, so a run that ends early never
     // leaves on the provider's server what a run that finishes would have removed.
-    const cleanup = await cleanUp(planned.plan, config, authToken, created, removed).catch(() => undefined);
+    const cleanup = await cleanUp(planned.plan, config, authToken, created, removed, entityType).catch(() => undefined);
     const reason = stopped.error instanceof Error ? stopped.error.message : String(stopped.error);
     const outcome = cleanup === undefined ? '. Removing the records it created could not finish.' : describeCleanup(cleanup);
     throw new Error(`The run stopped at ${stopped.scenario}: ${reason}${outcome}`, { cause: stopped.error });
   }
-  const cleanup = await cleanUp(planned.plan, config, authToken, created, removed);
+  const cleanup = await cleanUp(planned.plan, config, authToken, created, removed, entityType);
 
   const passed = scenarios.filter(s => s.passed).length;
   const failed = scenarios.filter(s => !s.passed).length;
@@ -172,30 +175,18 @@ const payloadOf = (payloads: LoadedPayloads, name: AddEditPayloadName): Record<s
 
 // ── Running a Plan ──
 
-/** The key in an entity's URL: `Resource('key')`, with doubled quotes inside, or `Resource(123)`. */
-const ENTITY_URL_KEY = /\((?:'((?:[^']|'')*)'|([^)']*))\)\s*$/;
-
-/** A key from an entity URL, decoded. Malformed escapes name no record, so the next header is read instead. */
-const decodedKey = (key: string): string | undefined => {
-  try {
-    return decodeURIComponent(key);
-  } catch {
-    return undefined;
-  }
-};
-
 /**
  * The key a header names: from an entity URL (`OData-EntityId`, `Location`), or the key itself, which is what
  * RESO's `EntityId` carries (RCP-010's examples read `EntityId: "12345"`), quoted or not.
+ *
+ * An entity URL ends in its key, `Resource('key')` with doubled quotes inside or `Resource(123)`: both forms are
+ * read, whatever the key's type, because the server wrote it. Malformed escapes name no record, so the next
+ * header is read instead.
  */
 const keyFromHeader = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const text = value.trim();
-  const match = text.match(ENTITY_URL_KEY);
-  if (match) {
-    const key = match[1]?.replaceAll("''", "'") ?? match[2];
-    return key ? decodedKey(key) : undefined;
-  }
+  if (text.endsWith(')')) return parseKeyFromUrl(text);
   const bare = text.replace(/^"(.*)"$/, '$1');
   return bare !== '' && !bare.includes('/') ? bare : undefined;
 };
@@ -207,7 +198,8 @@ const keyFromHeader = (value: unknown): string | undefined => {
 export const createdKeyOf = (response: ODataResponse, entityType: EntityType): string | undefined => {
   if (response.status !== 201 && response.status !== 204) return undefined;
   const keyProp = entityType.keyProperties[0];
-  const body = response.body;
+  // Read from the text the server sent, so a numeric key above 2^53 keeps every digit.
+  const body = exactBody(response);
   const fromBody = keyProp && body && typeof body === 'object' ? (body as Record<string, unknown>)[keyProp] : undefined;
   if (fromBody !== undefined && fromBody !== null && String(fromBody) !== '') return String(fromBody);
   return (
@@ -310,7 +302,7 @@ const runScenario = async (
           result: refused(name, start, 'Delete names its record', 'The payload names no id or url for a record that does not exist')
         };
       }
-      return { result: await runDeleteFails(config, authToken, payload) };
+      return { result: await runDeleteFails(config, authToken, payload, entityType) };
     }
   }
 };
@@ -355,13 +347,15 @@ const cleanUp = async (
   config: TestConfig,
   authToken: string,
   created: ReadonlyArray<string>,
-  removedByTest: ReadonlyArray<string>
+  removedByTest: ReadonlyArray<string>,
+  entityType: EntityType
 ): Promise<AddEditCleanup> => {
   const remaining = created.filter(key => !removedByTest.includes(key));
   if (!plan.actions.includes('delete')) return { removed: [...removedByTest], notRemoved: [], left: remaining };
   const answers = [];
   for (const key of remaining) {
-    const response = await odataRequest({ method: 'DELETE', url: buildResourceUrl(config.serverUrl, config.resource, key), authToken });
+    const url = buildResourceUrl(config.serverUrl, config.resource, key, keyTypeOf(entityType));
+    const response = await odataRequest({ method: 'DELETE', url, authToken });
     answers.push({ key, status: response.status });
   }
   const gone = (status: number): boolean => (status >= 200 && status < 300) || status === 404;
@@ -548,7 +542,7 @@ const runUpdateSucceedsRepresentation = async (
 
   assertions.push(makeSchemaAssertion(payload, entityType));
 
-  const url = buildResourceUrl(config.serverUrl, config.resource, targetKey);
+  const url = buildResourceUrl(config.serverUrl, config.resource, targetKey, keyTypeOf(entityType));
   const response = await odataRequest({
     method: 'PATCH',
     url,
@@ -592,7 +586,7 @@ const runUpdateSucceedsMinimal = async (
 
   assertions.push(makeSchemaAssertion(payload, entityType));
 
-  const url = buildResourceUrl(config.serverUrl, config.resource, targetKey);
+  const url = buildResourceUrl(config.serverUrl, config.resource, targetKey, keyTypeOf(entityType));
   const response = await odataRequest({
     method: 'PATCH',
     url,
@@ -626,7 +620,7 @@ const runUpdateFails = async (
 
   assertions.push(makeSchemaAssertion(payload, entityType));
 
-  const url = buildResourceUrl(config.serverUrl, config.resource, targetKey);
+  const url = buildResourceUrl(config.serverUrl, config.resource, targetKey, keyTypeOf(entityType));
   const response = await odataRequest({
     method: 'PATCH',
     url,
@@ -653,14 +647,14 @@ const runDeleteSucceeds = async (
   config: TestConfig,
   authToken: string,
   deletePayload: DeletePayload,
-  _entityType: EntityType
+  entityType: EntityType
 ): Promise<{ readonly result: ScenarioResult; readonly gone: boolean }> => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
 
   const deleteUrl = deletePayload.url
     ? `${config.serverUrl}/${deletePayload.url}`
-    : buildResourceUrl(config.serverUrl, config.resource, deletePayload.id);
+    : buildResourceUrl(config.serverUrl, config.resource, deletePayload.id, keyTypeOf(entityType));
 
   const response = await odataRequest({
     method: 'DELETE',
@@ -690,13 +684,18 @@ const runDeleteSucceeds = async (
  * DELETE to a non-existent resource URL. Validates that the server returns
  * a 4xx status code (400-499) and the OData-Version header.
  */
-const runDeleteFails = async (config: TestConfig, authToken: string, deletePayload: DeletePayload): Promise<ScenarioResult> => {
+const runDeleteFails = async (
+  config: TestConfig,
+  authToken: string,
+  deletePayload: DeletePayload,
+  entityType: EntityType
+): Promise<ScenarioResult> => {
   const start = Date.now();
   const assertions: TestAssertion[] = [];
 
   const deleteUrl = deletePayload.url
     ? `${config.serverUrl}/${deletePayload.url}`
-    : buildResourceUrl(config.serverUrl, config.resource, deletePayload.id);
+    : buildResourceUrl(config.serverUrl, config.resource, deletePayload.id, keyTypeOf(entityType));
 
   const response = await odataRequest({
     method: 'DELETE',

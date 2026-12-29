@@ -4,6 +4,8 @@
 
 import type { ODataClient, ODataResponse, WriteOptions } from '../types.js';
 import { buildUri } from '../uri/builder.js';
+import type { KeyValue } from '../uri/key.js';
+import { resolveKeyType } from './key-type.js';
 
 /**
  * Update an existing entity via OData PATCH (merge semantics).
@@ -18,11 +20,12 @@ import { buildUri } from '../uri/builder.js';
 export const updateEntity = async (
   client: ODataClient,
   resource: string,
-  key: string,
+  key: KeyValue,
   body: Readonly<Record<string, unknown>>,
   options?: WriteOptions
 ): Promise<ODataResponse> => {
-  const url = buildUri(client.baseUrl, resource).key(key).build();
+  const keyType = await resolveKeyType(client, resource, options?.keyType);
+  const url = buildUri(client.baseUrl, resource).key(key, keyType).build();
   const headers: Record<string, string> = {};
 
   if (options?.prefer) {

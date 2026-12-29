@@ -264,6 +264,14 @@ describe('the key a create gives the record it made', () => {
     ).toBe('L-2');
   });
 
+  // A numeric key above 2^53 is read from the text the server sent: a number rounds 16306586587758593 to its
+  // even neighbor, which names a record the server does not have.
+  it('keeps every digit of a numeric key a number cannot hold', () => {
+    const text = '{"ListingKey":16306586587758593,"ListPrice":1}';
+    expect(String((JSON.parse(text) as { ListingKey: number }).ListingKey)).toBe('16306586587758592');
+    expect(createdKeyOf({ status: 201, headers: {}, body: JSON.parse(text), rawBody: text }, entityType)).toBe('16306586587758593');
+  });
+
   it('is nothing for a create that did not succeed', () => {
     expect(createdKeyOf(response(400, { entityid: 'L-1' }, { ListingKey: 'L-1' }), entityType)).toBeUndefined();
   });

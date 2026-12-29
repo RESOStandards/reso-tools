@@ -25,29 +25,56 @@ interface RecordedCall {
   readonly body: string;
 }
 
-/** Records every outgoing request and answers each with an empty OData collection. */
-const recordRequests = (): ReadonlyArray<RecordedCall> => {
+/** Metadata that keys Property by ListingKey, of the type named. */
+const edmx = (keyType: string): string => `<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="org.reso.metadata" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="Property">
+        <Key><PropertyRef Name="ListingKey"/></Key>
+        <Property Name="ListingKey" Type="${keyType}" Nullable="false"/>
+        <Property Name="ListPrice" Type="Edm.Decimal"/>
+      </EntityType>
+      <EntityContainer Name="Default">
+        <EntitySet Name="Property" EntityType="org.reso.metadata.Property"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>`;
+
+const isMetadataRequest = (url: string): boolean => url.includes('$metadata') || url.includes('%24metadata');
+
+/**
+ * Records every outgoing request. `$metadata` is answered with metadata that keys Property by an Edm.String, unless
+ * `metadata` says otherwise; every other request with an empty OData collection.
+ */
+const recordRequests = (metadata: { readonly status: number; readonly body: string } = { status: 200, body: edmx('Edm.String') }) => {
   const calls: RecordedCall[] = [];
 
   vi.stubGlobal('fetch', async (input: unknown, init: Record<string, unknown> = {}) => {
+    const url = String(input);
     calls.push({
-      url: String(input),
+      url,
       method: String(init.method ?? 'GET'),
       headers: (init.headers ?? {}) as Record<string, string>,
       body: typeof init.body === 'string' ? init.body : ''
     });
 
+    if (isMetadataRequest(url)) {
+      return new Response(metadata.body, { status: metadata.status, headers: { 'content-type': 'application/xml' } });
+    }
     return new Response(JSON.stringify({ value: [] }), {
       status: 200,
       headers: { 'content-type': 'application/json' }
     });
   });
 
-  return calls;
+  return calls as ReadonlyArray<RecordedCall>;
 };
 
-/** The data request, skipping any token exchange the client may make first. */
-const dataCall = (calls: ReadonlyArray<RecordedCall>): RecordedCall | undefined => calls.find(c => !c.url.includes('/oauth/token'));
+/** The data request, skipping any token exchange the client may make first and the metadata read a write by key makes. */
+const dataCall = (calls: ReadonlyArray<RecordedCall>): RecordedCall | undefined =>
+  calls.find(c => !c.url.includes('/oauth/token') && !isMetadataRequest(c.url));
 
 beforeEach(() => {
   vi.stubEnv(ENV_AUTH_TOKEN, 'test-token');
@@ -195,6 +222,56 @@ describe('the write verbs and URL shapes are unchanged by the switch', () => {
     const deleteCalls = recordRequests();
     await handlers.delete({ url: SERVER, resource: 'Property', key: KEY });
     expect(decodeURIComponent(dataCall(deleteCalls)?.url ?? '')).toContain(`Property('${KEY}')`);
+  });
+});
+
+describe('a write by key names its record by the key type in the metadata', () => {
+  /** Records every outgoing request, serving metadata that gives the key the type named. */
+  const recordWithMetadata = (keyType: string): ReadonlyArray<RecordedCall> => {
+    const calls: RecordedCall[] = [];
+    vi.stubGlobal('fetch', async (input: unknown, init: Record<string, unknown> = {}) => {
+      const url = String(input);
+      calls.push({ url, method: String(init.method ?? 'GET'), headers: (init.headers ?? {}) as Record<string, string>, body: '' });
+      return decodeURIComponent(url).includes('$metadata')
+        ? new Response(edmx(keyType), { status: 200, headers: { 'content-type': 'application/xml', 'odata-version': '4.01' } })
+        : new Response(null, { status: 204 });
+    });
+    return calls;
+  };
+
+  it('writes a numeric key without quotes on update and delete', async () => {
+    const calls = recordWithMetadata('Edm.Int64');
+
+    await handlers.update({ url: SERVER, resource: 'Property', key: '16306586587758593', record: { ListPrice: 1 } });
+    await handlers.delete({ url: SERVER, resource: 'Property', key: '16306586587758593' });
+
+    const writes = calls.filter(c => c.method !== 'GET');
+    expect(writes.map(c => `${c.method} ${c.url}`)).toEqual([
+      `PATCH ${SERVER}/Property(16306586587758593)`,
+      `DELETE ${SERVER}/Property(16306586587758593)`
+    ]);
+  });
+
+  it('writes a string key in quotes, with a quote inside it doubled', async () => {
+    const calls = recordWithMetadata('Edm.String');
+
+    await handlers.delete({ url: SERVER, resource: 'Property', key: "O'Brien" });
+
+    expect(calls.find(c => c.method === 'DELETE')?.url).toBe(`${SERVER}/Property('O''Brien')`);
+  });
+
+  it('refuses an update or a delete, sending no write, when the metadata does not settle the key type', async () => {
+    const unreadable = recordRequests({ status: 404, body: '' });
+    await expect(handlers.update({ url: SERVER, resource: 'Property', key: '1', record: { ListPrice: 1 } })).rejects.toThrow(
+      /\$metadata could not be read/
+    );
+    expect(dataCall(unreadable)).toBeUndefined();
+
+    vi.unstubAllGlobals();
+
+    const undeclared = recordRequests();
+    await expect(handlers.delete({ url: SERVER, resource: 'Teams', key: '1' })).rejects.toThrow(/declares no key for it/);
+    expect(dataCall(undeclared)).toBeUndefined();
   });
 });
 

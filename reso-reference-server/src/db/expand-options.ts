@@ -78,18 +78,21 @@ const TEMPORAL_TYPES = new Set(['Edm.Date', 'Edm.DateTimeOffset', 'Edm.TimeOfDay
  * A value as it sorts, by the field's declared type: a database may hand a decimal back as a string ("10" sorts before
  * "9" as text) or a boolean as 0 and 1. Null stays null.
  */
-const sortable = (value: unknown, type: string): number | string | null => {
+const sortable = (value: unknown, type: string): number | bigint | string | null => {
   if (value === null || value === undefined) return null;
-  if (NUMERIC_TYPES.has(type)) return Number(value);
+  // An integer above 2^53 arrives as a bigint and is compared as one: `Number` would round it.
+  if (NUMERIC_TYPES.has(type)) return typeof value === 'bigint' ? value : Number(value);
   if (TEMPORAL_TYPES.has(type)) return value instanceof Date ? value.getTime() : Date.parse(String(value)) || String(value);
   if (type === 'Edm.Boolean') return value === true || value === 1 || value === '1' || value === 'true' ? 1 : 0;
   return String(value);
 };
 
 /** Ascending order with nulls first; a descending term reverses it, so nulls come last (OData 4.01 Protocol, $orderby). */
-const compareAscending = (a: number | string | null, b: number | string | null): number => {
+const compareAscending = (a: number | bigint | string | null, b: number | bigint | string | null): number => {
   if (a === null || b === null) return a === b ? 0 : a === null ? -1 : 1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
+  // A bigint and a number compare exactly with the relational operators.
+  if (typeof a !== 'string' && typeof b !== 'string') return a < b ? -1 : a > b ? 1 : 0;
   const [x, y] = [String(a), String(b)];
   return x < y ? -1 : x > y ? 1 : 0;
 };

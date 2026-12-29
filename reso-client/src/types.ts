@@ -5,6 +5,7 @@
  * TypeScript with discriminated unions and immutable interfaces.
  */
 
+import type { CsdlSchema } from '@reso-standards/reso-metadata-utils';
 import type { ResilienceConfig, ResilienceSession } from './http/resilience/session.js';
 
 // ---------------------------------------------------------------------------
@@ -154,6 +155,11 @@ export interface WriteOptions {
   readonly ifMatch?: string;
   /** If-None-Match header. Use "*" to only create (prevent update). */
   readonly ifNoneMatch?: string;
+  /**
+   * The key property's Edm type. Without it the type is read from the server's `$metadata`, and
+   * the call is refused, without sending its request, if `$metadata` does not settle it.
+   */
+  readonly keyType?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -171,4 +177,10 @@ export interface ODataClient {
       readonly headers?: Readonly<Record<string, string>>;
     }
   ) => Promise<ODataResponse>;
+  /**
+   * The server's `$metadata`, parsed. `createClient` fetches it on first use and keeps it for the
+   * client's life; a failed fetch is not kept, so the next call tries again. The entity functions
+   * read key types from it. A client without it has `$metadata` fetched on each call that needs it.
+   */
+  readonly metadata?: () => Promise<CsdlSchema>;
 }

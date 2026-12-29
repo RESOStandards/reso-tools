@@ -132,6 +132,24 @@ describe('a production instance behind a gateway', () => {
     for (const response of await Promise.all(tooling)) expect(response.status).toBe(404);
   });
 
+  it('answers 405 to a write to EntityEvent under READ_ONLY too, and 404 to a write to any other resource', async () => {
+    // Nothing but the server's own processes writes to EntityEvent, so it answers 405 to a write in every deployment;
+    // READ_ONLY leaves every other resource answering 404.
+    const { base } = await serve({ resources: ['OUID'], readOnly: true, entityEvent: true });
+    const body = { headers: { ...json, 'Content-Type': 'application/json' }, body: '{}' };
+    const eventWrites = await Promise.all([
+      fetch(`${base}/EntityEvent`, { method: 'POST', ...body }),
+      fetch(`${base}/EntityEvent(1)`, { method: 'PATCH', ...body }),
+      fetch(`${base}/EntityEvent(1)`, { method: 'DELETE', headers: json })
+    ]);
+    for (const response of eventWrites) {
+      expect(response.status).toBe(405);
+      expect(response.headers.get('allow')).toBe('GET');
+    }
+    expect((await fetch(`${base}/OUID`, { method: 'POST', ...body })).status).toBe(404);
+    expect((await fetch(`${base}/EntityEvent`, { headers: json })).status).toBe(200);
+  });
+
   it('lists only the resources it actually serves', async () => {
     const { base } = await serve({ resources: ['OUID', 'NoSuchResource'] });
     const service = (await (await fetch(`${base}/`, { headers: json })).json()) as { value: ReadonlyArray<{ name: string }> };

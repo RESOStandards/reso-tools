@@ -129,6 +129,14 @@ export interface LiteralExpr {
   readonly type: 'literal';
   readonly value: string | number | boolean | null;
   readonly dataType: LiteralDataType;
+  /**
+   * The exact digits of an integer literal that a JavaScript number cannot hold, in canonical form (an optional `-`
+   * and no leading zeros). Present only when the integer is outside the safe range, that is, above
+   * `Number.MAX_SAFE_INTEGER` or below `Number.MIN_SAFE_INTEGER`; `value` is then the nearest number, as it always
+   * was. An `Edm.Int64` reaches 9223372036854775807, so a consumer that compares or stores such a value reads
+   * `exact` (for example with `BigInt(exact)`). Integers within the safe range never carry it.
+   */
+  readonly exact?: string;
 }
 
 // ---------------------------------------------------------------------------

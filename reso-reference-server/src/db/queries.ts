@@ -1,3 +1,4 @@
+import { isIntegerText, narrowInteger, parseIntegerText } from '../metadata/edm-types.js';
 import type { ResoField } from '../metadata/types.js';
 
 /** A parameterized SQL query ready for pg.Pool.query(). */
@@ -23,12 +24,17 @@ const DECIMAL_TYPES = new Set(['Edm.Decimal', 'Edm.Double', 'Edm.Single']);
 export const isServedAsInteger = (field: ResoField): boolean =>
   INT_TYPES.has(field.type) || ((field.type === 'Edm.Decimal' || field.type === 'Edm.Double') && (field.scale ?? 0) === 0);
 
-/** Truncate a numeric value (number or numeric string) to an integer when the field is served as an integer; a
- *  no-op for any other field or non-numeric value. The ONE coercion rule, shared by insert-serialization (so the
+/** Truncate a numeric value (number, bigint or numeric string) to an integer when the field is served as an integer; a
+ *  no-op for any other field or non-numeric value. The result is a number while that is exact and a bigint beyond it. The ONE coercion rule, shared by insert-serialization (so the
  *  stored value is a true integer → `$filter`/`$orderby` on the column agree with the served value) and read-
  *  deserialization (so the served value matches the advertised type even for a pre-seeded decimal). */
 export const coerceServedInteger = (value: unknown, field: ResoField): unknown => {
-  if (!isServedAsInteger(field) || (typeof value !== 'number' && typeof value !== 'string')) return value;
+  if (!isServedAsInteger(field)) return value;
+  // An integer a JavaScript number cannot hold exactly (above 2^53) stays a bigint, and integer digits are read
+  // exactly: PostgreSQL returns a BIGINT as a string, and `Number` would round 16306586587758593 to ...592.
+  if (typeof value === 'bigint') return narrowInteger(value);
+  if (typeof value === 'string' && isIntegerText(value)) return narrowInteger(parseIntegerText(value));
+  if (typeof value !== 'number' && typeof value !== 'string') return value;
   const n = Number(value);
   return Number.isFinite(n) ? Math.trunc(n) : value;
 };

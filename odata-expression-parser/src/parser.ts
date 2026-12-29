@@ -199,8 +199,13 @@ const parsePrimaryExpr = (state: ParserState): FilterExpression => {
 
     case 'literal_number': {
       advance(state);
-      const numValue = token.value.includes('.') ? Number.parseFloat(token.value) : Number.parseInt(token.value, 10);
-      return { type: 'literal', value: numValue, dataType: 'number' };
+      if (token.value.includes('.')) return { type: 'literal', value: Number.parseFloat(token.value), dataType: 'number' };
+      const numValue = Number.parseInt(token.value, 10);
+      // A JavaScript number holds integers exactly only up to 2^53 - 1. Beyond that the literal also carries its
+      // digits, so `EntityEventSequence gt 16306586587758593` does not become `... gt 16306586587758592`.
+      return Number.isSafeInteger(numValue) || !/^-?\d+$/.test(token.value)
+        ? { type: 'literal', value: numValue, dataType: 'number' }
+        : { type: 'literal', value: numValue, dataType: 'number', exact: BigInt(token.value).toString() };
     }
 
     case 'literal_boolean': {

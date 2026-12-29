@@ -126,7 +126,7 @@ Tags/all(t: t eq 'luxury')
 ### Literal Types
 
 - Strings: `'Austin'`
-- Numbers: `200000`, `3.14`
+- Numbers: `200000`, `3.14`, and integers up to `Edm.Int64` such as `16306586587758593` (see [Integers Above 2^53](#integers-above-253))
 - Booleans: `true`, `false`
 - Null: `null`
 - Dates: `2024-01-15`
@@ -151,6 +151,25 @@ The parser produces a `FilterExpression` discriminated union:
 | `LiteralExpr` | Literal value with data type |
 | `PropertyExpr` | Property path reference |
 | `CollectionExpr` | Collection of expressions (for `in` operator) |
+
+### Integers Above 2^53
+
+A number literal becomes a `LiteralExpr` whose `value` is a JavaScript number, which holds integers exactly only up to
+`Number.MAX_SAFE_INTEGER` (2^53 - 1). An `Edm.Int64` reaches 9223372036854775807, so an integer literal outside the
+safe range also carries its digits in `exact`:
+
+```typescript
+parseFilter('EntityEventSequence gt 200000').right;
+// { type: 'literal', value: 200000, dataType: 'number' }  (unchanged: no `exact`)
+
+parseFilter('EntityEventSequence gt 16306586587758593').right;
+// { type: 'literal', value: 16306586587758592, dataType: 'number', exact: '16306586587758593' }
+```
+
+`exact` is a string in canonical form (an optional `-`, no leading zeros), so the AST stays plain JSON. Read it with
+`BigInt(literal.exact)` when the comparison has to be exact; `value` is the nearest number, as it was before `exact`
+existed. Integers within the safe range and numbers with a fraction never carry it. `astToFilterString` writes
+`exact` back, so a round trip keeps every digit.
 
 ## AST Serializer
 
@@ -261,6 +280,34 @@ type SearchExpression =
   | { readonly type: 'not'; readonly operand: SearchExpression }
   | { readonly type: 'and' | 'or'; readonly left: SearchExpression; readonly right: SearchExpression };
 ```
+
+## Literals by Edm Type
+
+How a value is written in a URL depends on its Edm type, and these functions are the one place that rule lives:
+`@reso-standards/reso-client` writes keys with them and the RESO reference server reads keys with them. They follow
+OData URL Conventions 2.1 and 2.2 and the ABNF, which say the same in OData 4.0 and 4.01.
+
+```typescript
+import { encodeLiteral, formatKeyPredicate, formatLiteral, parseKeyPredicate, parseLiteral } from '@reso-standards/odata-expression-parser';
+
+formatLiteral(16306586587758593n, 'Edm.Int64'); // 16306586587758593  (a number is never quoted)
+formatLiteral("O'Neil", 'Edm.String');          // 'O''Neil'           (a single quote is doubled)
+formatKeyPredicate('Smartphone/Tablet', 'Edm.String'); // ('Smartphone%2FTablet')
+formatLiteral('P1D', 'Edm.Duration');           // duration'P1D'
+parseLiteral('9223372036854775808', 'Edm.Int64'); // { ok: false, problem: 'range' }
+parseKeyPredicate('%27O%27%27Neil%27', 'ListingKey', 'Edm.String'); // { ok: true, value: "O'Neil" }
+```
+
+- `formatLiteral(value, type)` writes a literal without percent-encoding, for an expression that is encoded as a
+  whole; `encodeLiteral(value, type)` encodes the text inside the quotes for a URL path; `formatKeyPredicate` wraps it
+  in parentheses; `formatLiteralList` writes a list for the `in` operator.
+- `parseLiteral(literal, type)` reads a literal that has already been percent-decoded; `parseKeyPredicate(encoded,
+  keyField, type)` decodes once and reads `literal` or `KeyField=literal`. An integer is range-checked and returned in
+  canonical form, exactly, at any size.
+- Where OData 4.0 and 4.01 differ, values are written in the form both read: a duration with its `duration` prefix, an
+  enumeration value with its type name. Reading accepts the 4.01 forms.
+- `literalForm`, `isIntegerType`, `isNumericType`, `integerRange`, `isValidLiteral` and `keyFromEntityUrl` answer the
+  questions around them.
 
 ## Development
 

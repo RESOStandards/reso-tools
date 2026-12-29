@@ -10,10 +10,20 @@ import {
 import type { RequestHandler } from 'express';
 import type { CollectionQueryOptions, DataAccessLayer, NavigationPropertyBinding, ResourceContext } from '../db/data-access.js';
 import { expandOptionError, isExpandOptionError, unsupportedExpandOptions } from '../db/expand-options.js';
+import { formatKeyLiteral, keyPredicateOf, keyQueryValue, keyTypeOf, keyedPath, parseKeyPredicate } from '../metadata/keys.js';
 import { buildAnnotations } from './annotations.js';
 import { resolveBaseUrl } from './base-url.js';
 import { buildODataError, buildValidationError } from './errors.js';
 import { type ODataHeaderOptions, setODataHeaders } from './headers.js';
+import {
+  formatCollection,
+  formatRecord,
+  readRequestRecord,
+  requestIsIeee754,
+  responseFormat,
+  sendJson,
+  shapeOfBinding
+} from './json-format.js';
 import { validateRequestBody } from './validation.js';
 
 /** Returns true if the error is a client-facing filter validation error (e.g. unknown field). */
@@ -55,11 +65,30 @@ const answeredNotImplemented = (res: Parameters<RequestHandler>[1], items: Reado
   return true;
 };
 
-/** Extracts the OData key from a URL path like `/Property('12345')`. */
-const extractKey = (path: string): string | undefined => {
-  const match = path.match(/\('([^']+)'\)/);
-  return match?.[1];
+/**
+ * The key of the request, read by the key property's type in the metadata: `/Property('12345')` for a string key,
+ * `/EntityEvent(12345)` for a numeric one. A key of the wrong type or a malformed one is answered 400 here, with how a
+ * key of that type is written, and the caller gets undefined.
+ */
+const requestKey = (
+  req: Parameters<RequestHandler>[0],
+  res: Parameters<RequestHandler>[1],
+  ctx: HandlerContext,
+  operation: string
+): string | undefined => {
+  const result = parseKeyPredicate(keyPredicateOf(req.path) ?? '', ctx.resourceCtx);
+  if (result.ok) return result.value;
+  setODataHeaders(res);
+  res.status(400).json(buildValidationError([{ field: 'key', reason: result.reason }], operation));
+  return undefined;
 };
+
+/** The key as it is written in a message or a link: a literal of the key property's type. */
+const keyLiteral = (ctx: HandlerContext, key: string): string => formatKeyLiteral(key, keyTypeOf(ctx.resourceCtx));
+
+/** The URL of one record: `{base}/Resource(key)`, the key written by its type. */
+const recordUrl = (baseUrl: string, ctx: HandlerContext, key: string): string =>
+  `${baseUrl}/${keyedPath(ctx.resourceCtx.resource, key, keyTypeOf(ctx.resourceCtx))}`;
 
 /** Default number of records per page when no $top or maxpagesize is specified. */
 const DEFAULT_PAGE_SIZE = 100;
@@ -93,9 +122,10 @@ export const createHandler =
   (ctx: HandlerContext): RequestHandler =>
   async (req, res) => {
     try {
-      const body = req.body as Record<string, unknown>;
+      const body = readRequestRecord(req.body as Record<string, unknown>, ctx.resourceCtx.fields, requestIsIeee754(req));
+      const format = responseFormat(req);
 
-      const failures = validateRequestBody(body, ctx.resourceCtx.fields);
+      const failures = validateRequestBody(body.forValidation, ctx.resourceCtx.fields);
       if (failures.length > 0) {
         setODataHeaders(res);
         res.status(400).json(buildValidationError(failures, 'Create'));
@@ -103,8 +133,9 @@ export const createHandler =
       }
 
       const key = randomUUID();
+      const keyType = keyTypeOf(ctx.resourceCtx);
       const record = {
-        ...body,
+        ...body.record,
         [ctx.resourceCtx.keyField]: key,
         ModificationTimestamp: new Date().toISOString()
       };
@@ -112,7 +143,7 @@ export const createHandler =
       const row = await ctx.dal.insert(ctx.resourceCtx, record);
 
       const baseUrl = resolveBaseUrl(req, ctx.baseUrlOverride);
-      const locationUrl = `${baseUrl}/${ctx.resourceCtx.resource}('${key}')`;
+      const locationUrl = recordUrl(baseUrl, ctx, key);
 
       if (prefersMinimal(req.headers.prefer as string | undefined)) {
         setODataHeaders(res, {
@@ -129,10 +160,12 @@ export const createHandler =
         locationUrl,
         preferenceApplied: 'return=representation'
       });
-      res.status(201).json({
-        ...buildAnnotations(baseUrl, ctx.resourceCtx.resource, key),
-        ...row
-      });
+      sendJson(
+        res,
+        201,
+        { ...buildAnnotations(baseUrl, ctx.resourceCtx.resource, key, keyType), ...formatRecord(row, ctx.resourceCtx, format) },
+        format
+      );
     } catch (err) {
       setODataHeaders(res);
       res.status(500).json(buildODataError('50000', err instanceof Error ? err.message : 'Internal server error', [], 'Create'));
@@ -144,14 +177,9 @@ export const readHandler =
   (ctx: HandlerContext): RequestHandler =>
   async (req, res) => {
     try {
-      const key = extractKey(req.path);
-      if (!key) {
-        setODataHeaders(res);
-        res
-          .status(400)
-          .json(buildValidationError([{ field: 'key', reason: "Missing resource key in URL. Use the format /Resource('key')." }], 'Read'));
-        return;
-      }
+      const key = requestKey(req, res, ctx, 'Read');
+      if (key === undefined) return;
+      const format = responseFormat(req);
 
       const selectParam = req.query.$select as string | undefined;
       const expandParam = req.query.$expand as string | undefined;
@@ -165,15 +193,22 @@ export const readHandler =
 
       if (!row) {
         setODataHeaders(res);
-        res.status(404).json(buildODataError('40400', `No ${ctx.resourceCtx.resource} record found with key '${key}'.`, [], 'Read'));
+        res
+          .status(404)
+          .json(buildODataError('40400', `No ${ctx.resourceCtx.resource} record found with key ${keyLiteral(ctx, key)}.`, [], 'Read'));
         return;
       }
 
       setODataHeaders(res);
-      res.status(200).json({
-        ...buildAnnotations(resolveBaseUrl(req, ctx.baseUrlOverride), ctx.resourceCtx.resource, key),
-        ...row
-      });
+      sendJson(
+        res,
+        200,
+        {
+          ...buildAnnotations(resolveBaseUrl(req, ctx.baseUrlOverride), ctx.resourceCtx.resource, key, keyTypeOf(ctx.resourceCtx)),
+          ...formatRecord(row, ctx.resourceCtx, format)
+        },
+        format
+      );
     } catch (err) {
       setODataHeaders(res);
       if (isQueryClientError(err)) {
@@ -198,19 +233,10 @@ export const navigationPropertyHandler =
   (ctx: HandlerContext, binding: NavigationPropertyBinding): RequestHandler =>
   async (req, res) => {
     try {
-      const key = extractKey(req.path);
-      if (!key) {
-        setODataHeaders(res);
-        res
-          .status(400)
-          .json(
-            buildValidationError(
-              [{ field: 'key', reason: "Missing resource key in URL. Use the format /Resource('key')/NavProp." }],
-              'Read'
-            )
-          );
-        return;
-      }
+      const key = requestKey(req, res, ctx, 'Read');
+      if (key === undefined) return;
+      const format = responseFormat(req);
+      const childShape = shapeOfBinding(binding, ctx.resourceCtx);
 
       // Resolve the parent + its navigation property via the same $expand machinery. The path's query options become
       // the expansion's options, so /Property('k')/Media?$filter=Order lt 5&$orderby=Order&$top=10 works.
@@ -243,7 +269,9 @@ export const navigationPropertyHandler =
 
       if (!parent) {
         setODataHeaders(res);
-        res.status(404).json(buildODataError('40400', `No ${ctx.resourceCtx.resource} record found with key '${key}'.`, [], 'Read'));
+        res
+          .status(404)
+          .json(buildODataError('40400', `No ${ctx.resourceCtx.resource} record found with key ${keyLiteral(ctx, key)}.`, [], 'Read'));
         return;
       }
 
@@ -255,25 +283,48 @@ export const navigationPropertyHandler =
         const value = Array.isArray(expanded) ? expanded : [];
         const count = parent[`${binding.name}@odata.count`];
         setODataHeaders(res);
-        res.status(200).json({
-          '@odata.context': `${baseUrl}/$metadata#${binding.targetResource}`,
-          ...(typeof count === 'number' ? { '@odata.count': count } : {}),
-          value
-        });
+        sendJson(
+          res,
+          200,
+          formatCollection(
+            {
+              '@odata.context': `${baseUrl}/$metadata#${binding.targetResource}`,
+              ...(typeof count === 'number' ? { '@odata.count': count } : {}),
+              value
+            },
+            childShape,
+            format
+          ),
+          format
+        );
         return;
       }
 
       // To-one navigation: the related single entity, or 404 when the relationship is unset.
       if (expanded == null || typeof expanded !== 'object') {
         setODataHeaders(res);
-        res.status(404).json(buildODataError('40400', `No ${binding.name} related to ${ctx.resourceCtx.resource}('${key}').`, [], 'Read'));
+        res
+          .status(404)
+          .json(
+            buildODataError(
+              '40400',
+              `No ${binding.name} related to ${keyedPath(ctx.resourceCtx.resource, key, keyTypeOf(ctx.resourceCtx))}.`,
+              [],
+              'Read'
+            )
+          );
         return;
       }
       setODataHeaders(res);
-      res.status(200).json({
-        '@odata.context': `${baseUrl}/$metadata#${binding.targetResource}/$entity`,
-        ...(expanded as Record<string, unknown>)
-      });
+      sendJson(
+        res,
+        200,
+        {
+          '@odata.context': `${baseUrl}/$metadata#${binding.targetResource}/$entity`,
+          ...formatRecord(expanded as Record<string, unknown>, childShape, format)
+        },
+        format
+      );
     } catch (err) {
       setODataHeaders(res);
       if (isQueryClientError(err)) {
@@ -289,21 +340,15 @@ export const updateHandler =
   (ctx: HandlerContext): RequestHandler =>
   async (req, res) => {
     try {
-      const key = extractKey(req.path);
-      if (!key) {
-        setODataHeaders(res);
-        res
-          .status(400)
-          .json(
-            buildValidationError([{ field: 'key', reason: "Missing resource key in URL. Use the format /Resource('key')." }], 'Update')
-          );
-        return;
-      }
+      const key = requestKey(req, res, ctx, 'Update');
+      if (key === undefined) return;
+      const keyType = keyTypeOf(ctx.resourceCtx);
+      const format = responseFormat(req);
 
-      const body = req.body as Record<string, unknown>;
+      const body = readRequestRecord(req.body as Record<string, unknown>, ctx.resourceCtx.fields, requestIsIeee754(req));
 
       // PATCH is a partial update — skip required-field validation
-      const failures = validateRequestBody(body, ctx.resourceCtx.fields, true);
+      const failures = validateRequestBody(body.forValidation, ctx.resourceCtx.fields, true);
       if (failures.length > 0) {
         setODataHeaders(res);
         res.status(400).json(buildValidationError(failures, 'Update'));
@@ -311,17 +356,17 @@ export const updateHandler =
       }
 
       const updates = {
-        ...body,
+        ...body.record,
         ModificationTimestamp: new Date().toISOString()
       };
 
       const row = await ctx.dal.update(ctx.resourceCtx, key, updates);
       const baseUrl = resolveBaseUrl(req, ctx.baseUrlOverride);
-      const locationUrl = `${baseUrl}/${ctx.resourceCtx.resource}('${key}')`;
+      const locationUrl = recordUrl(baseUrl, ctx, key);
 
       if (!row) {
         // Record doesn't exist — insert it instead (upsert semantics)
-        const record = { ...updates, [ctx.resourceCtx.keyField]: key };
+        const record = { ...updates, [ctx.resourceCtx.keyField]: keyQueryValue(key, keyType) };
         const newRow = await ctx.dal.insert(ctx.resourceCtx, record);
 
         if (prefersMinimal(req.headers.prefer as string | undefined)) {
@@ -339,10 +384,12 @@ export const updateHandler =
           locationUrl,
           preferenceApplied: 'return=representation'
         });
-        res.status(200).json({
-          ...buildAnnotations(baseUrl, ctx.resourceCtx.resource, key),
-          ...newRow
-        });
+        sendJson(
+          res,
+          200,
+          { ...buildAnnotations(baseUrl, ctx.resourceCtx.resource, key, keyType), ...formatRecord(newRow, ctx.resourceCtx, format) },
+          format
+        );
         return;
       }
 
@@ -361,10 +408,12 @@ export const updateHandler =
         locationUrl,
         preferenceApplied: 'return=representation'
       });
-      res.status(200).json({
-        ...buildAnnotations(baseUrl, ctx.resourceCtx.resource, key),
-        ...row
-      });
+      sendJson(
+        res,
+        200,
+        { ...buildAnnotations(baseUrl, ctx.resourceCtx.resource, key, keyType), ...formatRecord(row, ctx.resourceCtx, format) },
+        format
+      );
     } catch (err) {
       setODataHeaders(res);
       res.status(500).json(buildODataError('50000', err instanceof Error ? err.message : 'Internal server error', [], 'Update'));
@@ -376,17 +425,15 @@ export const deleteHandler =
   (ctx: HandlerContext): RequestHandler =>
   async (req, res) => {
     try {
-      const key = extractKey(req.path);
-      if (!key) {
-        setODataHeaders(res);
-        res.status(400).json(buildODataError('20100', "Missing resource key in URL. Use the format /Resource('key').", [], 'Delete'));
-        return;
-      }
+      const key = requestKey(req, res, ctx, 'Delete');
+      if (key === undefined) return;
 
       const deleted = await ctx.dal.deleteByKey(ctx.resourceCtx, key);
       if (!deleted) {
         setODataHeaders(res);
-        res.status(404).json(buildODataError('40400', `No ${ctx.resourceCtx.resource} record found with key '${key}'.`, [], 'Delete'));
+        res
+          .status(404)
+          .json(buildODataError('40400', `No ${ctx.resourceCtx.resource} record found with key ${keyLiteral(ctx, key)}.`, [], 'Delete'));
         return;
       }
 
@@ -408,6 +455,8 @@ interface RawQueryParams {
   readonly $skip?: number;
   readonly $count?: boolean;
   readonly $expand?: string;
+  /** `$format` as the client gave it, so the pages that follow are in the same format. */
+  readonly $format?: string;
 }
 
 /** Builds an @odata.nextLink URL for server-driven pagination.
@@ -433,6 +482,7 @@ const buildNextLink = (
   params.push(`$skip=${nextSkip}`);
   if (raw.$count) params.push('$count=true');
   if (raw.$expand) params.push(`$expand=${encodeURIComponent(raw.$expand)}`);
+  if (raw.$format) params.push(`$format=${encodeURIComponent(raw.$format)}`);
   return `${baseUrl}/${resource}?${params.join('&')}`;
 };
 
@@ -496,7 +546,8 @@ export const collectionHandler =
           $top: clientTop,
           $skip: skip,
           $count: options.$count,
-          $expand: rawExpand
+          $expand: rawExpand,
+          ...(typeof req.query.$format === 'string' && { $format: req.query.$format })
         };
         body['@odata.nextLink'] = buildNextLink(baseUrl, ctx.resourceCtx.resource, rawParams, fetchLimit, skip, clientTop);
       }
@@ -504,7 +555,8 @@ export const collectionHandler =
       const headerOpts: ODataHeaderOptions =
         maxPageSize !== undefined ? { preferenceApplied: `odata.maxpagesize=${Math.min(maxPageSize, MAX_PAGE_SIZE)}` } : {};
       setODataHeaders(res, headerOpts);
-      res.status(200).json(body);
+      const format = responseFormat(req);
+      sendJson(res, 200, formatCollection(body, ctx.resourceCtx, format), format);
     } catch (err) {
       setODataHeaders(res);
       if (isQueryClientError(err)) {

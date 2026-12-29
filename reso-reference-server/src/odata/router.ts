@@ -1,8 +1,25 @@
-import { Router } from 'express';
+import { type RequestHandler, Router } from 'express';
 import type { DataAccessLayer, NavigationPropertyBinding, ResourceContext } from '../db/data-access.js';
 import { getFieldsForResource, getKeyFieldForResource } from '../metadata/loader.js';
 import type { ResoMetadata } from '../metadata/types.js';
+import { buildODataError } from './errors.js';
 import { collectionHandler, createHandler, deleteHandler, navigationPropertyHandler, readHandler, updateHandler } from './handlers.js';
+
+const HTTP_METHOD_NOT_ALLOWED = 405;
+
+/**
+ * The answer to a write to a read-only resource: 405 Method Not Allowed, with the `Allow` header HTTP requires on a 405
+ * (RFC 9110, Section 15.5.6) and an OData error body.
+ */
+const readOnlyHandler =
+  (resource: string): RequestHandler =>
+  (req, res) => {
+    const message = `${resource} is read-only on this server: ${req.method} is not allowed.`;
+    res
+      .status(HTTP_METHOD_NOT_ALLOWED)
+      .set('Allow', 'GET')
+      .json(buildODataError('40500', message, [{ target: resource, message }]));
+  };
 
 /**
  * Build navigation property bindings for a resource from isExpansion metadata.
@@ -79,16 +96,21 @@ export const buildNavigationBindings = (
  * For each resource, registers:
  * - GET /{Resource} — collection query (with $filter, $select, $orderby, etc.)
  * - POST /{Resource} — create
- * - GET /{Resource}('key') — read (regex route)
- * - PATCH /{Resource}('key') — update (regex route)
- * - DELETE /{Resource}('key') — delete (regex route)
+ * - GET /{Resource}(key) — read (regex route)
+ * - PATCH /{Resource}(key) — update (regex route)
+ * - DELETE /{Resource}(key) — delete (regex route)
+ *
+ * The key is a literal of the key property's Edm type: `Property('abc')` for a string key, `EntityEvent(123)` for a
+ * numeric one (metadata/keys.ts).
  */
 export const createODataRouter = (
   metadata: ResoMetadata,
   dal: DataAccessLayer,
   baseUrlOverride: string | undefined,
   targetResources: ReadonlyArray<string>,
-  readOnlyResources: ReadonlySet<string> = new Set()
+  readOnlyResources: ReadonlySet<string> = new Set(),
+  /** Read-only resources whose writes are answered 405. A read-only resource not in this set has no write routes. */
+  methodNotAllowedResources: ReadonlySet<string> = new Set()
 ): Router => {
   const router = Router();
 
@@ -125,22 +147,36 @@ export const createODataRouter = (
 
     const ctx = { resourceCtx, dal, ...(baseUrlOverride !== undefined && { baseUrlOverride }) };
 
-    // OData key pattern: /{Resource}('key')
-    const keyPattern = new RegExp(`^/${resource}\\('([^']+)'\\)$`);
+    // OData key pattern: /{Resource}(key). The route takes any key predicate; the handler reads it by the key
+    // property's type in the metadata, so EntityEvent(123) and Property('abc') are found and a key of the wrong type
+    // is answered 400 instead of falling through as an unknown route.
+    // The group does not capture: Express would decode a captured key itself and answer a malformed one in its own way.
+    const keyPattern = new RegExp(`^/${resource}\\((?:[^/]*)\\)$`);
 
     // Collection route must be registered first (exact match)
     const isReadOnly = readOnlyResources.has(resource);
     router.get(`/${resource}`, collectionHandler(ctx));
-    if (!isReadOnly) router.post(`/${resource}`, createHandler(ctx));
     router.get(keyPattern, readHandler(ctx));
-    if (!isReadOnly) router.patch(keyPattern, updateHandler(ctx));
-    if (!isReadOnly) router.delete(keyPattern, deleteHandler(ctx));
+    if (isReadOnly) {
+      // A write to a resource that is read-only by its nature is a 405 that says so, not a 404 that reads as a
+      // missing resource.
+      if (methodNotAllowedResources.has(resource)) {
+        router.post(`/${resource}`, readOnlyHandler(resource));
+        router.put(keyPattern, readOnlyHandler(resource));
+        router.patch(keyPattern, readOnlyHandler(resource));
+        router.delete(keyPattern, readOnlyHandler(resource));
+      }
+    } else {
+      router.post(`/${resource}`, createHandler(ctx));
+      router.patch(keyPattern, updateHandler(ctx));
+      router.delete(keyPattern, deleteHandler(ctx));
+    }
 
     // OData navigation-property-path: /{Resource}('key')/{NavProp} — GET the related entity(ies) via the same
     // $expand resolution (Web API Core 2.1.0 §2.5.10.2). One route per binding; the pattern is anchored so it
     // never collides with the keyPattern read route above. Registered read-only (nav-path writes are out of scope).
     for (const binding of navigationBindings) {
-      const navPattern = new RegExp(`^/${resource}\\('([^']+)'\\)/${binding.name}$`);
+      const navPattern = new RegExp(`^/${resource}\\((?:[^/]*)\\)/${binding.name}$`);
       router.get(navPattern, navigationPropertyHandler(ctx, binding));
     }
 
