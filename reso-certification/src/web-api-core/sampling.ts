@@ -211,12 +211,15 @@ export const WELL_KNOWN_RESOURCES: ReadonlyArray<{ readonly resource: string; re
 
 /**
  * Resources that MUST be available at the top level for Core 2.1.0 — if a provider declares one, it MUST be
- * served there (it MAY also be expanded). The original core standard resources (Property/Member/Office), the
- * metadata resources (Field can replace OData `$metadata`; Lookup carries enumerations; Field → Lookup), and
- * EntityEvent (change tracking). Drives the declared-but-not-served carve-out (see serving.ts): a resource in
- * this set that is determinately declared-but-not-served is a clean FAIL; anything else is Not Applicable.
+ * served there (it MAY also be expanded). The original core standard resources (Property/Member/Office) and the
+ * metadata resources (Field can replace OData `$metadata`; Lookup carries enumerations; Field → Lookup). Drives the
+ * declared-but-not-served carve-out (see serving.ts): a resource in this set that is determinately
+ * declared-but-not-served is a clean FAIL; anything else is Not Applicable.
+ *
+ * EntityEvent was on this list until 2026-12-29, when Core stopped testing it (not-tested.ts): EntityEvent is
+ * certified by its own endorsement.
  */
-export const REQUIRED_RESOURCES_V21 = ['Property', 'Member', 'Office', 'Field', 'Lookup', 'EntityEvent'];
+export const REQUIRED_RESOURCES_V21 = ['Property', 'Member', 'Office', 'Field', 'Lookup'];
 
 /**
  * Marker pushed into a resource's `skippedTypes` when its top-level sample page returned ZERO records — the

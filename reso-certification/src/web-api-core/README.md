@@ -21,10 +21,12 @@ reso-cert core --url https://api.example.com --auth-token TOKEN --resources Prop
 ## How It Works
 
 1. **Fetch metadata** from `/$metadata` and parse entity types
-2. **Sample records** (up to 100 per resource) to find test values for each data type
+2. **Sample records** (up to 1,000 per resource) to find test values for each data type
 3. **Auto-detect enum mode** from the metadata (or use `--enum-mode` to override)
 4. **Run scenarios** – each one builds an OData query, makes the request, and validates the response
 5. **Generate reports** with a coverage matrix showing what was tested
+
+EntityEvent and InternetTracking are not tested, and Core makes no request to either. EntityEvent is certified by its own endorsement, and neither has a ModificationTimestamp. Both still appear in the report, as not tested, and the types they declare are not required for full type coverage. A server with no Property, Member, Office or Media resource is told what to run instead: the EntityEvent endorsement when it declares EntityEvent, the Data Dictionary endorsement when it declares InternetTracking.
 
 Test values are selected using median sampling so filter tests work bidirectionally (records exist both above and below the test value).
 
@@ -233,6 +235,7 @@ src/web-api-core/
 ├── assertions.ts    # 5 assertion primitives + comparators
 ├── sampling.ts      # Field type resolution + value sampling from live data
 ├── queries.ts       # OData URL builder for each scenario type
+├── not-tested.ts    # Resources Core does not test (EntityEvent, InternetTracking)
 ├── test-runner.ts   # Runs all scenarios for one resource
 └── index.ts         # Exports
 ```

@@ -96,6 +96,27 @@ that answered anything other than 200 as every record being gone.
 - **Where the warnings are:** in `report-detailed.json`, as assertions with the status `warn`, as in 0.13.1. The
   console summary and `report.json` do not list them.
 
+### Web API Core: EntityEvent and InternetTracking are not tested
+
+- **Core no longer tests EntityEvent or InternetTracking, and makes no request to either.** EntityEvent is certified
+  by its own endorsement, `reso-cert entity-event`. InternetTracking has no ModificationTimestamp, and neither does
+  EntityEvent, so the sampling and scenarios Core uses for other resources do not fit them.
+- **Both are still reported**, each as one resource that was not tested, with the reason. This applies when a run
+  names them as well.
+- **EntityEvent is no longer a required resource at Core 2.1.0.** Declaring it without serving it at the top level,
+  or serving it with no records, no longer fails Core.
+- **A server with nothing else Core can certify is told what to run instead.** Core needs at least one Property,
+  Member, Office or Media resource to test. A server without one that declares EntityEvent is sent to the EntityEvent
+  endorsement, and one that declares InternetTracking to the Data Dictionary endorsement. A server that declares none
+  of these gets the same failure as before.
+- **Types declared only on them are not required for full type coverage**, since Core does not test them.
+- **What changes in results:** a run on a server that declares either resource no longer has scenario results for it,
+  and a failure that came from their scenarios, or from an EntityEvent that was not served or was empty, no longer
+  appears. A type the server declares only on one of them, such as a decimal only on InternetTracking, was required
+  before and met by testing that resource; it is now not required. A server whose only certifying resource is
+  InternetTracking was tested before and is now not certifiable by Core. Every other resource is sampled and tested as
+  before.
+
 ### Variations: a warning when a met suggestion's related element is missing
 
 - Some suggested mappings name a related element as well as the suggested one, such as `PropertySubType = Farm`

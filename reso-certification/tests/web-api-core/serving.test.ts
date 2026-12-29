@@ -118,10 +118,14 @@ describe('resolveServingDecision', () => {
     expect(decide('InternetTracking', '2.1.0', served('Property'), sets(['Property', 'Property']))).toBe('run');
   });
 
-  it('both surfaces determinate + ABSENT → FAIL for a required resource (P/M/O/F/L + EntityEvent)', () => {
-    for (const req of ['Property', 'Member', 'Office', 'Field', 'Lookup', 'EntityEvent']) {
+  it('both surfaces determinate + ABSENT → FAIL for a required resource (P/M/O/F/L)', () => {
+    for (const req of ['Property', 'Member', 'Office', 'Field', 'Lookup']) {
       expect(decide(req, '2.1.0', served('Other'), sets(['Other', 'Other']))).toBe('fail');
     }
+  });
+
+  it('EntityEvent is not a required resource: declared but not served is not failed here (Core does not test it)', () => {
+    expect(decide('EntityEvent', '2.1.0', served('Other'), sets(['Other', 'Other']))).toBe('run');
   });
 
   it('both surfaces determinate + ABSENT → NA for a non-required well-known resource', () => {
@@ -168,9 +172,13 @@ describe('resolveNoRecordsOutcome — the "Media rule" (runtime top-level availa
   });
 
   it('2.1.0 + no records + REQUIRED resource → fail (no free pass for an empty required resource)', () => {
-    for (const required of ['Property', 'Member', 'Office', 'Field', 'Lookup', 'EntityEvent']) {
+    for (const required of ['Property', 'Member', 'Office', 'Field', 'Lookup']) {
       expect(resolveNoRecordsOutcome(required, '2.1.0', false)).toBe('fail');
     }
+  });
+
+  it('EntityEvent is not a required resource: an empty one is not failed here (Core does not test it at all)', () => {
+    expect(resolveNoRecordsOutcome('EntityEvent', '2.1.0', false)).toBe('na');
   });
 
   it('2.0.0 + no records → run for ALL resources (carve-out is 2.1.0+; behavior unchanged)', () => {
