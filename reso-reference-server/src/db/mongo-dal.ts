@@ -50,6 +50,21 @@ const stripId = (doc: Record<string, unknown>): Record<string, unknown> => {
   return rest;
 };
 
+/**
+ * A document with every property a response should carry, `null` where it has no value, in the order given (the
+ * declared order, as the SQL backends answer). MongoDB stores only the properties a record has, so without this a
+ * property with no value would be missing from the response rather than null; OData 4.01 leaves one out only when a
+ * client asks for `omit-values=nulls` and the response says it applied it (Protocol, 8.2.8.6).
+ */
+const withNullProperties = (doc: Record<string, unknown>, names: ReadonlyArray<string>): Record<string, unknown> => ({
+  ...Object.fromEntries(names.map(name => [name, null])),
+  ...doc
+});
+
+/** The names of the properties a resource serves in its own record: everything declared except its expansions. */
+const servedFieldNames = (fields: ReadonlyArray<ResoField>): ReadonlyArray<string> =>
+  fields.filter(f => !f.isExpansion).map(f => f.fieldName);
+
 /** Coerce null collection fields to [] for DD 2.0 compliance. */
 const coerceCollections = (doc: Record<string, unknown>, collectionFields: ReadonlySet<string>): Record<string, unknown> => {
   for (const field of collectionFields) {
@@ -142,7 +157,7 @@ const batchExpandNavigation = async (
         continue;
       }
       const docs = (await collection.find({ [binding.targetKeyField]: { $in: fkValues } }, { projection: navProjection }).toArray()).map(
-        exactIntegers
+        d => withNullProperties(exactIntegers(d), servedFieldNames(binding.targetFields))
       );
 
       const byKey = new Map<string, Record<string, unknown>>();
@@ -178,7 +193,9 @@ const batchExpandNavigation = async (
       nestedSearch !== undefined ? searchToMongo(nestedSearch, binding.targetFields, binding.targetKeyField) : undefined
     ]);
     const query = nested ? { $and: [filter, nested] } : filter;
-    const docs = (await collection.find(query, { projection: navProjection }).toArray()).map(exactIntegers);
+    const docs = (await collection.find(query, { projection: navProjection }).toArray()).map(d =>
+      withNullProperties(exactIntegers(d), servedFieldNames(binding.targetFields))
+    );
 
     const grouped = new Map<string, Record<string, unknown>[]>();
     for (const doc of docs) {
@@ -324,8 +341,10 @@ export const createMongoDal = (db: Db): DataAccessLayer => {
     if (options?.$top !== undefined) cursor = cursor.limit(options.$top);
 
     const collFields = collectionFieldSet(ctx);
+    // With $select, only the selected properties are served, so only those are given a null.
+    const served = servedFieldNames(ctx.fields).filter(name => !options?.$select || projection[name] === 1);
     const docs = ((await cursor.toArray()) as Record<string, unknown>[]).map(d =>
-      coerceServedTypes(coerceCollections(exactIntegers(d), collFields), ctx.fields)
+      withNullProperties(coerceServedTypes(coerceCollections(exactIntegers(d), collFields), ctx.fields), served)
     );
 
     // $count — uses the same filter for accurate count
@@ -362,9 +381,12 @@ export const createMongoDal = (db: Db): DataAccessLayer => {
     const expansionNames = new Set(ctx.fields.filter(f => f.isExpansion).map(f => f.fieldName));
     const readProjection: Record<string, number> = { _id: 0 };
     for (const name of expansionNames) readProjection[name] = 0;
-    const doc = await collection.findOne({ [ctx.keyField]: keyQueryValue(keyValue, keyTypeOf(ctx)) }, { projection: readProjection });
-    if (!doc) return undefined;
-    coerceServedTypes(coerceCollections(exactIntegers(doc), collectionFieldSet(ctx)), ctx.fields);
+    const found = await collection.findOne({ [ctx.keyField]: keyQueryValue(keyValue, keyTypeOf(ctx)) }, { projection: readProjection });
+    if (!found) return undefined;
+    const doc = withNullProperties(
+      coerceServedTypes(coerceCollections(exactIntegers(found), collectionFieldSet(ctx)), ctx.fields),
+      servedFieldNames(ctx.fields)
+    );
 
     // Apply $select
     let entity: EntityRecord = doc;
