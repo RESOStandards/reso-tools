@@ -95,6 +95,8 @@ reso-cert entity-event --url https://api.example.com --auth-token TOKEN --mode o
 
 Validates OData query capabilities: $filter across all data types, $select, $orderby, $top, $skip, $count, enumerations, error codes, $expand, server-driven paging and string-based enum comparisons. Core 2.1.0 is the default and the version that certifies. 2.0.0 remains selectable per run, as a retest that is not eligible for certification.
 
+Core tests the Data Dictionary resources the server declares, except EntityEvent and InternetTracking, which it reports as not tested: neither has a ModificationTimestamp, and EntityEvent is certified by its own test. At 2.1.0 EntityEvent is still a required resource, so it must be served at the top level with records.
+
 ```bash
 reso-cert core --url https://api.example.com --auth-token TOKEN
 

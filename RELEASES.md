@@ -96,6 +96,22 @@ that answered anything other than 200 as every record being gone.
 - **Where the warnings are:** in `report-detailed.json`, as assertions with the status `warn`, as in 0.13.1. The
   console summary and `report.json` do not list them.
 
+### Web API Core: EntityEvent and InternetTracking are not tested
+
+- **Core no longer samples or tests EntityEvent or InternetTracking.** Neither has a ModificationTimestamp, and the
+  key of EntityEvent is numeric, so the sampling and scenarios Core uses for other resources do not fit them.
+  EntityEvent is certified by its own test, `reso-cert entity-event`.
+- **Both are still reported**, each as one resource that was not tested, with the reason. This applies when a run
+  names them as well.
+- **EntityEvent is still required at Core 2.1.0.** Declaring it without serving it at the top level still fails, with
+  no request to it, and serving it with no records still fails. Core now reads that with one request for one record
+  (`$top=1`) instead of a sample.
+- **Types declared only on them are not required for full type coverage**, since Core does not test them.
+- **What changes in results:** a run on a server that declares either resource no longer has scenario results for it,
+  and a failure that came from their scenarios no longer appears. A type the server declares only on one of them,
+  such as a decimal only on InternetTracking, was required before and met by testing that resource; it is now not
+  required. Every other resource is sampled and tested as before.
+
 ### Variations: a warning when a met suggestion's related element is missing
 
 - Some suggested mappings name a related element as well as the suggested one, such as `PropertySubType = Farm`

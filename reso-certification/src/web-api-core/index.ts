@@ -48,6 +48,7 @@ export type {
 } from './test-runner.js';
 export { parseServiceDocument, servedPresence, declaredPresence, resolveServingDecision, resolveNoRecordsOutcome } from './serving.js';
 export type { Presence, ServingDecision } from './serving.js';
+export { NOT_TESTED_BY_CORE, hasTopLevelRecord, isNotTestedByCore, notTestedReason } from './not-tested.js';
 export {
   assertScalarComparison,
   assertSortOrder,

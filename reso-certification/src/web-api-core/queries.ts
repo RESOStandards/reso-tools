@@ -393,6 +393,32 @@ export const originatingSystemFilterClause = (name?: string, id?: string): strin
   return '';
 };
 
+/** A run's OriginatingSystem scope for one resource, and the `$filter` clause it makes ('' when unscoped). */
+export interface OriginatingSystemScope {
+  readonly originatingSystemName?: string;
+  readonly originatingSystemId?: string;
+  readonly clause: string;
+}
+
+/**
+ * The run's OriginatingSystem name and ID, kept only where the resource's metadata carries the field, so the clause is
+ * never ANDed into a resource that lacks it (a 400 that would false-fail it). The one place that decides, shared by
+ * the sample fetch and every other request Core makes to read a resource.
+ */
+export const originatingSystemScopeFor = (
+  properties: ReadonlyArray<{ readonly name: string }>,
+  originatingSystem?: { readonly name?: string; readonly id?: string }
+): OriginatingSystemScope => {
+  const hasField = (name: string): boolean => properties.some(p => p.name === name);
+  const name = originatingSystem?.name && hasField(ORIGINATING_SYSTEM_NAME_FIELD) ? originatingSystem.name : undefined;
+  const id = originatingSystem?.id && hasField(ORIGINATING_SYSTEM_ID_FIELD) ? originatingSystem.id : undefined;
+  return {
+    ...(name ? { originatingSystemName: name } : {}),
+    ...(id ? { originatingSystemId: id } : {}),
+    clause: originatingSystemFilterClause(name, id)
+  };
+};
+
 /** The OriginatingSystem clause for a run's resolved params (delegates to {@link originatingSystemFilterClause}). */
 const originatingSystemClause = (params: TestParams): string =>
   originatingSystemFilterClause(params.originatingSystemName, params.originatingSystemId);

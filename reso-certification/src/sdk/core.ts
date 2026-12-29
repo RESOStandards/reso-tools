@@ -16,6 +16,7 @@ import type { ParsedMetadata } from '../test-runner/types.js';
 import { declaredTypesOf } from '../web-api-core/declared-types.js';
 import { type FieldOverrideSummary, parseFieldOverrides, summarizeFieldOverrides } from '../web-api-core/field-override.js';
 import { NO_KEY_DECLARED, NO_RECORDS_SAMPLED, buildStandardMap, createLookupCache, resolveTestParams } from '../web-api-core/index.js';
+import { hasTopLevelRecord, isNotTestedByCore, notTestedReason } from '../web-api-core/not-tested.js';
 import {
   type CoverageScan,
   coverageScanAdvice,
@@ -139,14 +140,18 @@ const fetchAndParseMetadata = (config: CoreConfig): PipelineStep<CoreContext> =>
     const lacksCertifyingResource = !declaredResources.some(resource => CERTIFYING_RESOURCES.includes(resource));
     // Full type coverage is read across every resource the server declares (resource-coverage.ts). A type declared only
     // on resources this run will not test cannot be met, so say so now, with how to reach it, rather than after testing.
+    // A resource Core does not test (not-tested.ts) is left out on both sides: its types are neither met nor required,
+    // since naming it would not reach them.
     const coverageScan =
       availableResources.length > 0
         ? scanResourceCoverage(
-            declaredResources.flatMap(resource => {
-              const entityType = getEntityType(metadata, resource);
-              return entityType ? [resourceTypesOf(resource, entityType.properties, metadata.enumTypes)] : [];
-            }),
-            availableResources
+            declaredResources
+              .filter(resource => !isNotTestedByCore(resource))
+              .flatMap(resource => {
+                const entityType = getEntityType(metadata, resource);
+                return entityType ? [resourceTypesOf(resource, entityType.properties, metadata.enumTypes)] : [];
+              }),
+            availableResources.filter(resource => !isNotTestedByCore(resource))
           )
         : undefined;
     const coverageUnreachable = coverageScan ? coverageScanReason(coverageScan) : undefined;
@@ -157,11 +162,14 @@ const fetchAndParseMetadata = (config: CoreConfig): PipelineStep<CoreContext> =>
       ...(missingResources.length > 0 ? [`Resources not found in metadata: ${missingResources.join(', ')}`] : []),
       ...(coverageUnreachable ? [coverageUnreachable] : [])
     ];
-    const selection = ctx.resourcesNamed
-      ? `${availableResources.length}/${requested.length} resources available`
-      : `testing the ${availableResources.length} RESO resources it declares${
-          leftOut.length > 0 ? `, not ${leftOut.join(', ')}, which the Data Dictionary does not define (name them to test them)` : ''
-        }`;
+    const notTestedByCore = availableResources.filter(isNotTestedByCore);
+    const selection = `${
+      ctx.resourcesNamed
+        ? `${availableResources.length}/${requested.length} resources available`
+        : `testing the ${availableResources.length} RESO resources it declares${
+            leftOut.length > 0 ? `, not ${leftOut.join(', ')}, which the Data Dictionary does not define (name them to test them)` : ''
+          }`
+    }${notTestedByCore.length > 0 ? `; ${notTestedByCore.join(' and ')} reported as not tested by Web API Core` : ''}`;
 
     return {
       context: {
@@ -332,6 +340,37 @@ export const notServedNotApplicableReport = (resource: string): ResourceTestRepo
   coverage: [],
   summary: { total: 1, passed: 0, failed: 0, skipped: 1, optional: { passed: 0, notSupported: 0, notTested: 0 } }
 });
+
+/**
+ * A resource Web API Core does not sample or test (web-api-core/not-tested.ts): one SKIPPED scenario with a passed
+ * assertion, the clean-render skip pattern, so it reads as not tested and never as a failure. No scenario ran on it, so
+ * it counts 0 failed, adds no records and no types, and never sets `deadlineReached`. `checked` names what Core did
+ * check, when it checked something.
+ */
+export const notTestedByCoreReport = (resource: string, checked?: string): ResourceTestReport => ({
+  resource,
+  params: stubParams(resource),
+  scenarios: [
+    {
+      tag: 'resource-not-tested-by-core',
+      name: `${resource} is not tested by Web API Core`,
+      passed: true,
+      skipped: true,
+      assertions: [
+        {
+          passed: true,
+          message: `Not tested by Web API Core – ${notTestedReason(resource) ?? `${resource} is not sampled or tested by Web API Core.`}${checked ? ` ${checked}` : ''}`
+        }
+      ],
+      duration: 0
+    }
+  ],
+  coverage: [],
+  summary: { total: 1, passed: 0, failed: 0, skipped: 1, optional: { passed: 0, notSupported: 0, notTested: 0 } }
+});
+
+/** What Core checks on a required resource it does not test, once the resource has passed the check. */
+const SERVED_WITH_RECORDS = 'It is a required resource, and it is served at the top level with records.';
 
 /** Why a Web API Core run that sampled no records failed, in the words the provider sees. */
 export const NO_RESOURCE_RECORDS =
@@ -583,6 +622,52 @@ const sampleAndTest = (config: CoreConfig): PipelineStep<CoreContext> => ({
           return notServedNotApplicableReport(resource);
         }
 
+        // EntityEvent and InternetTracking are not sampled or tested by Core (web-api-core/not-tested.ts). A required
+        // one (EntityEvent at 2.1.0) must still be served with records: declared but not served failed above with no
+        // request, and served empty fails here on one request for one record, as an empty sample would.
+        if (isNotTestedByCore(resource)) {
+          const notTested = (checked?: string): ResourceTestReport => {
+            onProgress({
+              step: RUN_CORE_SCENARIOS,
+              status: 'running',
+              message: `${resource}: not tested by Web API Core`,
+              detail: { kind: 'core-progress', event: 'phase', resource, phase: 'done', outcome: 'skipped', note: 'not tested by Core' }
+            });
+            return notTestedByCoreReport(resource, checked);
+          };
+          if (resolveNoRecordsOutcome(resource, version, false) !== 'fail') return notTested();
+          const hasRecords = await hasTopLevelRecord({
+            serverUrl: ctx.serverUrl,
+            resource,
+            entityType,
+            authToken: ctx.authToken!,
+            requester,
+            originatingSystem: { name: config.originatingSystemName, id: config.originatingSystemId }
+          }).catch((err: unknown) => {
+            if (isDeadlineError(err)) return null;
+            throw err;
+          });
+          if (hasRecords === null) {
+            onProgress({
+              step: RUN_CORE_SCENARIOS,
+              status: 'running',
+              message: `${resource}: not tested (ran out of time)`,
+              detail: { kind: 'core-progress', event: 'phase', resource, phase: 'done', outcome: 'skipped', note: 'ran out of time' }
+            });
+            return deadlineResourceReport(resource);
+          }
+          if (resolveNoRecordsOutcome(resource, version, hasRecords) === 'fail') {
+            onProgress({
+              step: RUN_CORE_SCENARIOS,
+              status: 'running',
+              message: `${resource}: required resource returned no records at the top level – failure`,
+              detail: { kind: 'core-progress', event: 'phase', resource, phase: 'done', outcome: 'failed', note: 'no top-level records' }
+            });
+            return requiredResourceNotServedReport(resource);
+          }
+          return notTested(SERVED_WITH_RECORDS);
+        }
+
         onProgress({
           step: RUN_CORE_SCENARIOS,
           status: 'running',
@@ -807,9 +892,10 @@ const sampleAndTest = (config: CoreConfig): PipelineStep<CoreContext> => ({
     // tested that returned no records is Not Applicable under the serving rules, and adds none.
     const parsedMetadata = ctx.metadata as ParsedMetadata | undefined;
     const testedResources = new Set(resourceReports.map(r => r.resource));
+    // A resource Core does not test (not-tested.ts) is not counted here either, whether or not the run listed it.
     const unsampled = parsedMetadata
       ? (ctx.declaredResources ?? [])
-          .filter(resource => !testedResources.has(resource))
+          .filter(resource => !testedResources.has(resource) && !isNotTestedByCore(resource))
           .flatMap(resource => {
             const entityType = getEntityType(parsedMetadata, resource);
             return entityType ? [{ resource, declared: declaredTypesOf(entityType.properties, [], parsedMetadata.enumTypes) }] : [];

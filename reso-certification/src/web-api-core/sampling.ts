@@ -23,7 +23,7 @@ import {
   matchedOverrides
 } from './field-override.js';
 import { rebaseNextLink } from './next-link.js';
-import { ORIGINATING_SYSTEM_ID_FIELD, ORIGINATING_SYSTEM_NAME_FIELD, originatingSystemFilterClause } from './queries.js';
+import { originatingSystemScopeFor } from './queries.js';
 import { type ScalarCandidate, collectFieldValues, selectScalarCandidates } from './scalar-selection.js';
 import type { StandardMap } from './standard-map.js';
 
@@ -664,14 +664,7 @@ export const resolveTestParams = async (
   // takes precedence over OSID. The same clause scopes both the sample fetch below (so a provider that REQUIRES
   // the filter can be sampled at all) and — via `osParams` on the returned object — every resource-data
   // scenario query (buildScenarioQuery). Inert when no OriginatingSystem is configured.
-  const hasField = (name: string): boolean => entityType.properties.some(p => p.name === name);
-  const scopedOsn = originatingSystem?.name && hasField(ORIGINATING_SYSTEM_NAME_FIELD) ? originatingSystem.name : undefined;
-  const scopedOsid = originatingSystem?.id && hasField(ORIGINATING_SYSTEM_ID_FIELD) ? originatingSystem.id : undefined;
-  const osScopeClause = originatingSystemFilterClause(scopedOsn, scopedOsid);
-  const osParams: Pick<TestParams, 'originatingSystemName' | 'originatingSystemId'> = {
-    ...(scopedOsn ? { originatingSystemName: scopedOsn } : {}),
-    ...(scopedOsid ? { originatingSystemId: scopedOsid } : {})
-  };
+  const { clause: osScopeClause, ...osParams } = originatingSystemScopeFor(entityType.properties, originatingSystem);
 
   // Fetch sample records, paging to SAMPLE_TOP. A wide sample is what makes field selection meaningful: more
   // fields carry a value, and fill rate within the standard set is the ranking key. Scoped to the recipient
