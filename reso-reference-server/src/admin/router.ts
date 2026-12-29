@@ -24,7 +24,7 @@ export const createAdminRouter = (
   const router = Router();
   const adminAuth = requireAuth('admin', authConfig);
 
-  router.post('/admin/seed', adminAuth, createSeedHandler(metadata, dal));
+  router.post('/admin/seed', adminAuth, createSeedHandler(metadata, dal, { lookupResource: resources.includes('Lookup') }));
   router.delete('/admin/data-generator/reset', adminAuth, createDataResetHandler(metadata, dal, readOnlyResources, resources));
 
   return router;

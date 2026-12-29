@@ -43,6 +43,15 @@ export interface SeedResult {
   readonly skipped: boolean;
 }
 
+/** What the server serves that the seed loader needs to know. */
+export interface SeedOptions {
+  /**
+   * True when the server has a Lookup Resource (enum mode `string`). The values the seed uses are then added to it.
+   * In enum-type mode there is no Lookup Resource and nothing to add them to.
+   */
+  readonly lookupResource: boolean;
+}
+
 const readSeedDataset = async (): Promise<SeedDataset> => {
   const seedFile = resolve(dirname(fileURLToPath(import.meta.url)), '../seed-data/seed.json.gz');
   return JSON.parse(gunzipSync(await readFile(seedFile)).toString('utf-8')) as SeedDataset;
@@ -52,7 +61,7 @@ const readSeedDataset = async (): Promise<SeedDataset> => {
  * Inserts the committed static seed via the provided DAL. Idempotent: if the primary
  * resource (Property) is already populated, it skips rather than duplicating.
  */
-export const applySeedData = async (dal: DataAccessLayer, metadata: ResoMetadata): Promise<SeedResult> => {
+export const applySeedData = async (dal: DataAccessLayer, metadata: ResoMetadata, options: SeedOptions): Promise<SeedResult> => {
   const propertyCtx = buildResourceContext(metadata, 'Property');
   if (propertyCtx) {
     const existing = await dal.queryCollection(propertyCtx, { $top: 1 });
@@ -78,7 +87,7 @@ export const applySeedData = async (dal: DataAccessLayer, metadata: ResoMetadata
     // (RCP-039). `reconcileLookups` inserts the missing values, so the reference server passes certification
     // from its own seed. (This reconciler was orphaned when the v1.0.0 split replaced the
     // generate-then-reconcile flow with static seeds; wiring it here restores the guarantee.)
-    const reconciled = await reconcileLookups(dal, metadata, resource, records);
+    const reconciled = options.lookupResource ? await reconcileLookups(dal, metadata, resource, records) : 0;
     console.log(`  ${resource}: ${records.length} records${reconciled ? `, +${reconciled} lookup value(s) reconciled` : ''}`);
     loaded += records.length;
   }

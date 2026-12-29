@@ -33,7 +33,7 @@ describe('applySeedData reconciles lookups (City fix regression guard)', () => {
     for (const statement of generateSqliteSchema(resourceSpecs)) db.exec(statement);
     const dal = createSqliteDal(db);
 
-    await applySeedData(dal, metadata);
+    await applySeedData(dal, metadata, { lookupResource: true });
 
     // Expected City set = distinct City values in the committed seed (computed, not hardcoded, so it stays
     // green if the seed evolves — but goes from 39 to 0 and FAILS if reconcileLookups is ever un-wired).

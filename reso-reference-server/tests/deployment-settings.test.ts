@@ -190,3 +190,22 @@ describe('a production instance, whose database is set up separately', () => {
     }
   });
 });
+
+describe('seeding, in either enumeration mode', () => {
+  const admin = { ...json, Authorization: 'Bearer admin-token' };
+  const read = { ...json, Authorization: 'Bearer read-token' };
+
+  // The seed loader adds each value the seed uses to the Lookup Resource. In enum-type mode the server has no Lookup
+  // Resource, so the seed is loaded without that step instead of failing on the missing table.
+  it.each(['string', 'enum-type'] as const)('loads every seed record in %s mode', async enumMode => {
+    const { base } = await serve({ enumMode });
+    const response = await fetch(`${base}/admin/seed`, { method: 'POST', headers: admin });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ loaded: 948, skipped: false });
+
+    const property = await fetch(`${base}/Property?$top=100&$select=ListingKey`, { headers: read });
+    expect(((await property.json()) as { value: unknown[] }).value).toHaveLength(50);
+    const lookup = await fetch(`${base}/Lookup?$top=1`, { headers: read });
+    expect(lookup.status).toBe(enumMode === 'string' ? 200 : 404);
+  });
+});
