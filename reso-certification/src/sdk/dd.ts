@@ -37,7 +37,7 @@ import certUtils from '../legacy/index.js';
 // @ts-expect-error — legacy CJS
 import certUtilsReplicationUtils from '../legacy/lib/replication/utils.js';
 
-const { replicate } = certUtils;
+const { replicate, replicateJobs } = certUtils;
 const { createReplicationStateServiceInstance } = certUtilsCommon;
 const { REPLICATION_STRATEGIES } = certUtilsReplicationUtils;
 const { getReferenceMetadata } = certUtilsEtl as { getReferenceMetadata: (version: string) => DdReference };
@@ -494,13 +494,20 @@ const formatReplicationProgress = (info: Record<string, unknown>, currentStrateg
   });
 };
 
-/** Build the onProgress adapter and a stats collector for a replication run. */
-const replicationProgressAdapter = (onProgress: import('./types.js').ProgressCallback, currentStrategy: string) => {
+/**
+ * Build the onProgress adapter and a stats collector for a replication run. `labelFor` names the
+ * strategy the chart shows for a progress payload: a constant for a single-strategy run, a lookup
+ * on the payload's `jobLabel` for a run of several jobs.
+ */
+const createReplicationProgressAdapter = (
+  onProgress: import('./types.js').ProgressCallback,
+  labelFor: (info: Readonly<Record<string, unknown>>) => string
+) => {
   let lastInfo: Record<string, unknown> = {};
   return {
     callback: (info: Record<string, unknown>) => {
       lastInfo = info;
-      onProgress({ step: 'sub:replicate', status: 'running', message: formatReplicationProgress(info, currentStrategy) });
+      onProgress({ step: 'sub:replicate', status: 'running', message: formatReplicationProgress(info, labelFor(info)) });
     },
     getLastStats: () => ({
       totalRecordsFetched: Number(lastInfo.totalRecordsFetched ?? 0),
@@ -510,6 +517,62 @@ const replicationProgressAdapter = (onProgress: import('./types.js').ProgressCal
       totalRequests: Number(lastInfo.totalRequests ?? 0)
     })
   };
+};
+
+const replicationProgressAdapter = (onProgress: import('./types.js').ProgressCallback, currentStrategy: string) =>
+  createReplicationProgressAdapter(onProgress, () => currentStrategy);
+
+/**
+ * One strategy's pass in a run of several. `label` is what the step reports for the job and what the
+ * engine echoes back on progress and on a rethrown error; `chartLabel` is the short name the live
+ * chart shows while the job runs. Both texts are the ones the separate per-strategy steps used, so
+ * the step summary, the failure text and the chart read exactly as before.
+ */
+interface DdReplicationJob {
+  readonly strategy: string;
+  readonly top?: number;
+  readonly maxPageSize?: number;
+  readonly filter?: string;
+  readonly orderby?: string;
+  readonly label: string;
+  readonly chartLabel: string;
+}
+
+/** The jobs of a DD run: Timestamp Descending alone on 1.7, plus the two NextLink walks from 2.0. */
+const ddReplicationJobs = (version: DDVersion): ReadonlyArray<DdReplicationJob> => {
+  const pageSize = version === '1.7' ? DEFAULT_PAGE_SIZE_V17 : DEFAULT_PAGE_SIZE_V20;
+  const cutoffDate = new Date(new Date().getFullYear() - DEFAULT_YEARS_BACK, 0).toISOString();
+  return [
+    {
+      strategy: REPLICATION_STRATEGIES.TIMESTAMP_DESC,
+      top: pageSize,
+      label: `Timestamp Descending with $top=${pageSize}`,
+      chartLabel: 'Timestamp Descending'
+    },
+    ...(version !== '1.7'
+      ? [
+          {
+            strategy: REPLICATION_STRATEGIES.NEXT_LINK,
+            maxPageSize: DEFAULT_PAGE_SIZE_V20,
+            label: `NextLink with maxPageSize=${DEFAULT_PAGE_SIZE_V20}`,
+            chartLabel: 'NextLink'
+          },
+          {
+            strategy: REPLICATION_STRATEGIES.NEXT_LINK,
+            maxPageSize: DEFAULT_PAGE_SIZE_V20,
+            filter: `ModificationTimestamp ge ${cutoffDate}`,
+            orderby: 'ModificationTimestamp asc',
+            label: `NextLink (modified-since filter, ${DEFAULT_YEARS_BACK}yr lookback)`,
+            chartLabel: 'NextLink (modified-since filter)'
+          }
+        ]
+      : [])
+  ];
+};
+
+const replicationJobsProgressAdapter = (onProgress: import('./types.js').ProgressCallback, jobs: ReadonlyArray<DdReplicationJob>) => {
+  const chartLabels = new Map(jobs.map(job => [job.label, job.chartLabel]));
+  return createReplicationProgressAdapter(onProgress, info => chartLabels.get(String(info.jobLabel)) ?? String(info.strategy ?? ''));
 };
 
 /** The file the replicator writes its schema validation findings to; named in the failure message so an
@@ -529,6 +592,13 @@ const schemaValidationFailureOf = (err: unknown): SchemaValidationFailure | unde
 };
 
 const plural = (n: number, word: string): string => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+
+/** The job the engine names on an error it rethrows from a run of several, or undefined for a single-strategy run. */
+const replicationJobOf = (err: unknown): { readonly label?: string } | undefined => {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const attached = (err as { replicationJob?: unknown }).replicationJob;
+  return typeof attached === 'object' && attached !== null ? (attached as { readonly label?: string }) : undefined;
+};
 
 /**
  * Run a replication strategy, reporting a strict-mode schema failure as a failed step rather than
@@ -553,13 +623,17 @@ const replicateReportingSchemaFailures = async (
   getCounts: () => Record<string, number> | undefined
 ): Promise<StepOutput<DDContext>> => {
   try {
-    await replicate(settings);
+    // A settings object carrying `jobs` is a run of several strategies over one state; anything
+    // else is the single-strategy call.
+    await ('jobs' in settings ? replicateJobs(settings) : replicate(settings));
   } catch (err) {
     const failure = schemaValidationFailureOf(err);
     if (!failure) throw err;
     const { totalErrors = 0, totalWarnings = 0 } = failure.stats ?? {};
     const counted = [plural(totalErrors, 'error'), ...(totalWarnings > 0 ? [plural(totalWarnings, 'warning')] : [])];
     const message = err instanceof Error ? err.message : 'Schema validation failed';
+    // A run of several jobs names the one that stopped it; a single-strategy run's summary already is that name.
+    const stoppedBy = replicationJobOf(err)?.label ?? summary;
     return {
       context: ctx as DDContext,
       // The summary states the problem, not the strategy. It is what the step line and the
@@ -567,7 +641,7 @@ const replicateReportingSchemaFailures = async (
       // reading the server at the moment it stopped rather than why it stopped.
       status: 'failed',
       summary: message,
-      errors: [`${message} – ${counted.join(' and ')} recorded in ${SCHEMA_VALIDATION_ERRORS_FILENAME}. Strategy: ${summary}.`]
+      errors: [`${message} – ${counted.join(' and ')} recorded in ${SCHEMA_VALIDATION_ERRORS_FILENAME}. Strategy: ${stoppedBy}.`]
     };
   }
   return { context: ctx as DDContext, summary, counts: getCounts() };
@@ -631,6 +705,36 @@ const replicateNextLinkFiltered =
     );
   };
 
+/**
+ * Every strategy of the run under one driver, sharing one preparation and one state. The strategies
+ * still run one after the other, each to completion, in the order the separate steps ran them; what
+ * changes is that the engine now holds all of them in one call, which is the seam the interleaved
+ * walk (#386) replaces the loop behind. The step summary is the three summaries joined as the
+ * sequential runner joined them, so the report text is unchanged.
+ *
+ * Exported so the step can be run against a local server in a test; `createPipeline` returns only
+ * `{ run }`, and the full pipeline needs a metadata endpoint and a Variations Service to reach it.
+ */
+export const replicateAllStrategies =
+  (config: DDConfig): TestFunction<DDContext> =>
+  async (ctx, onProgress) => {
+    const jobs = ddReplicationJobs(ctx.version);
+    const progress = replicationJobsProgressAdapter(onProgress, jobs);
+    return replicateReportingSchemaFailures(
+      ctx,
+      {
+        ...buildReplicationSettings(ctx, config),
+        // DD 1.7 predates the schema the validator is generated from, so it stays off there. For
+        // every other version validation always runs; strictMode decides whether errors fail the run.
+        jsonSchemaValidation: ctx.version !== '1.7',
+        jobs: jobs.map(({ chartLabel: _chartLabel, ...job }) => job),
+        onProgress: progress.callback
+      },
+      jobs.map(job => job.label).join('; '),
+      () => progress.getLastStats()
+    );
+  };
+
 /** Build the replication step with all strategies as test functions. */
 const replicateAndValidate = (config: DDConfig): PipelineStep<DDContext> => ({
   name: 'Replicate and validate',
@@ -652,10 +756,7 @@ const replicateAndValidate = (config: DDConfig): PipelineStep<DDContext> => ({
             return { context: ctx, summary: summaries.join('; ') };
           }
         ]
-      : [
-          replicateTimestampDesc(config),
-          ...(config.version !== '1.7' ? [replicateNextLink(config), replicateNextLinkFiltered(config)] : [])
-        ])
+      : [replicateAllStrategies(config)])
   ]
 });
 

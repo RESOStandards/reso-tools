@@ -94,6 +94,23 @@ const init = () => {
 };
 
 /**
+ * Empties every collection and re-initializes. This module is a singleton, so two runs in one
+ * process otherwise share the dedup maps and the response trace; a comparison of two drivers needs
+ * a clean slate between them. The containers are emptied in place rather than replaced, because
+ * accessors hand out the live references.
+ */
+const reset = () => {
+  Object.keys(_resourceAvailabilityMap).forEach(key => delete _resourceAvailabilityMap[key]);
+  _recordCountHashMaps.length = 0;
+  _responses.length = 0;
+  Object.keys(_resourcePageCounts).forEach(key => delete _resourcePageCounts[key]);
+  Object.keys(_topLevelResourceCounts).forEach(key => delete _topLevelResourceCounts[key]);
+  _metadataMap = {};
+  _isInitialized = false;
+  init();
+};
+
+/**
  * Resource availability map accessor
  * @returns current instance
  */
@@ -201,6 +218,7 @@ const setMetadataMap = (metadataReportJson = {}) => {
 
 module.exports = {
   init,
+  reset,
   getIsInitialized,
   getResourceAvailabilityMap,
   hashExists,
