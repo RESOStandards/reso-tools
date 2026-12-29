@@ -124,7 +124,7 @@ export const resolveServingDecision = (args: {
  *
  * - records present, OR Core 2.0.0 → `'run'`: the caller proceeds with the normal top-level scenarios. The
  *   carve-out is 2.1.0+ only; 2.0.0 samples and runs a resource exactly as before, records or not.
- * - no records, 2.1.0+ → a REQUIRED resource (P/M/O/F/L/EntityEvent) `'fail'`s with one clean failure (an empty
+ * - no records, 2.1.0+ → a REQUIRED resource (P/M/O/F/L) `'fail'`s with one clean failure (an empty
  *   required resource can't certify Core — a GUARANTEED fail, not a reliance on individual scenarios erroring);
  *   a non-required resource is `'na'` (Not Applicable — carried by `$expand`).
  *

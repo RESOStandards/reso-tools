@@ -16,7 +16,7 @@ import type { ParsedMetadata } from '../test-runner/types.js';
 import { declaredTypesOf } from '../web-api-core/declared-types.js';
 import { type FieldOverrideSummary, parseFieldOverrides, summarizeFieldOverrides } from '../web-api-core/field-override.js';
 import { NO_KEY_DECLARED, NO_RECORDS_SAMPLED, buildStandardMap, createLookupCache, resolveTestParams } from '../web-api-core/index.js';
-import { hasTopLevelRecord, isNotTestedByCore, notTestedReason } from '../web-api-core/not-tested.js';
+import { NOT_TESTED_BY_CORE, isNotTestedByCore, notTestedInstead, notTestedReason } from '../web-api-core/not-tested.js';
 import {
   type CoverageScan,
   coverageScanAdvice,
@@ -137,7 +137,7 @@ const fetchAndParseMetadata = (config: CoreConfig): PipelineStep<CoreContext> =>
     const missingResources = requested.filter(r => !getEntityType(metadata, r));
 
     // Eligibility is the server's, whatever the run names: what the metadata declares.
-    const lacksCertifyingResource = !declaredResources.some(resource => CERTIFYING_RESOURCES.includes(resource));
+    const notCertifiable = notCertifiableReason(declaredResources);
     // Full type coverage is read across every resource the server declares (resource-coverage.ts). A type declared only
     // on resources this run will not test cannot be met, so say so now, with how to reach it, rather than after testing.
     // A resource Core does not test (not-tested.ts) is left out on both sides: its types are neither met nor required,
@@ -158,7 +158,7 @@ const fetchAndParseMetadata = (config: CoreConfig): PipelineStep<CoreContext> =>
     const allErrors = [
       ...validationErrors,
       ...(noReference ? [NO_DD_REFERENCE] : []),
-      ...(lacksCertifyingResource ? [NO_CERTIFYING_RESOURCE] : []),
+      ...(notCertifiable ? [notCertifiable] : []),
       ...(missingResources.length > 0 ? [`Resources not found in metadata: ${missingResources.join(', ')}`] : []),
       ...(coverageUnreachable ? [coverageUnreachable] : [])
     ];
@@ -184,7 +184,7 @@ const fetchAndParseMetadata = (config: CoreConfig): PipelineStep<CoreContext> =>
       summary: `Parsed metadata: ${metadata.entityTypes.length} entity types, ${selection}. ${formatValidationSummary(validation)}`,
       counts: { entityTypes: metadata.entityTypes.length, resources: availableResources.length },
       ...(allErrors.length > 0 ? { errors: allErrors } : {}),
-      ...(!validation.xsdValid || !validation.semanticValid || noReference || lacksCertifyingResource || coverageUnreachable
+      ...(!validation.xsdValid || !validation.semanticValid || noReference || notCertifiable || coverageUnreachable
         ? { status: 'failed' as const }
         : {})
     };
@@ -344,10 +344,9 @@ export const notServedNotApplicableReport = (resource: string): ResourceTestRepo
 /**
  * A resource Web API Core does not sample or test (web-api-core/not-tested.ts): one SKIPPED scenario with a passed
  * assertion, the clean-render skip pattern, so it reads as not tested and never as a failure. No scenario ran on it, so
- * it counts 0 failed, adds no records and no types, and never sets `deadlineReached`. `checked` names what Core did
- * check, when it checked something.
+ * it counts 0 failed, adds no records and no types, and never sets `deadlineReached`. No request is made to it.
  */
-export const notTestedByCoreReport = (resource: string, checked?: string): ResourceTestReport => ({
+export const notTestedByCoreReport = (resource: string): ResourceTestReport => ({
   resource,
   params: stubParams(resource),
   scenarios: [
@@ -359,7 +358,7 @@ export const notTestedByCoreReport = (resource: string, checked?: string): Resou
       assertions: [
         {
           passed: true,
-          message: `Not tested by Web API Core – ${notTestedReason(resource) ?? `${resource} is not sampled or tested by Web API Core.`}${checked ? ` ${checked}` : ''}`
+          message: `Not tested by Web API Core – ${notTestedReason(resource) ?? `${resource} is not tested by Web API Core.`}`
         }
       ],
       duration: 0
@@ -368,9 +367,6 @@ export const notTestedByCoreReport = (resource: string, checked?: string): Resou
   coverage: [],
   summary: { total: 1, passed: 0, failed: 0, skipped: 1, optional: { passed: 0, notSupported: 0, notTested: 0 } }
 });
-
-/** What Core checks on a required resource it does not test, once the resource has passed the check. */
-const SERVED_WITH_RECORDS = 'It is a required resource, and it is served at the top level with records.';
 
 /** Why a Web API Core run that sampled no records failed, in the words the provider sees. */
 export const NO_RESOURCE_RECORDS =
@@ -394,6 +390,26 @@ export const CERTIFYING_RESOURCES: ReadonlyArray<string> = ['Property', 'Member'
 /** Why a server with none of the CERTIFYING_RESOURCES cannot be certified, in the words the provider sees. */
 export const NO_CERTIFYING_RESOURCE =
   'Web API Core certification requires the server to expose at least one Property, Member, Office, Media or InternetTracking resource (Section 3.2 of the specification), and its metadata declares none. Every RESO resource it declares is still tested.';
+
+/** The certifying resources Core tests: InternetTracking is a certifying resource that Core does not test (not-tested.ts). */
+const TESTED_CERTIFYING_RESOURCES: ReadonlyArray<string> = CERTIFYING_RESOURCES.filter(resource => !isNotTestedByCore(resource));
+
+/** Why a server whose only certifying resources are ones Core does not test cannot be certified by Core. */
+export const NO_TESTED_CERTIFYING_RESOURCE =
+  "Web API Core needs at least one Property, Member, Office or Media resource to test, and the server's metadata declares none.";
+
+/**
+ * Why Core cannot certify a server, from the resources it declares, or undefined when it can. A server with none of
+ * the CERTIFYING_RESOURCES fails as Section 3.2 says. One whose only certifying resource is InternetTracking, or that
+ * declares EntityEvent with nothing Core can certify, is told what to run instead (not-tested.ts).
+ */
+export const notCertifiableReason = (declaredResources: ReadonlyArray<string>): string | undefined => {
+  if (declaredResources.some(resource => TESTED_CERTIFYING_RESOURCES.includes(resource))) return undefined;
+  const instead = NOT_TESTED_BY_CORE.filter(resource => declaredResources.includes(resource)).flatMap(
+    resource => notTestedInstead(resource) ?? []
+  );
+  return instead.length > 0 ? [NO_TESTED_CERTIFYING_RESOURCE, ...instead].join(' ') : NO_CERTIFYING_RESOURCE;
+};
 
 /** The resources a server declares at the top level: its EntitySets, else (no EntityContainer) its EntityTypes. */
 export const declaredResourcesOf = (metadata: ParsedMetadata): ReadonlyArray<string> =>
@@ -584,6 +600,18 @@ const sampleAndTest = (config: CoreConfig): PipelineStep<CoreContext> => ({
     const settled = await runSettled(
       ctx.resources,
       async (resource): Promise<ResourceTestReport> => {
+        // EntityEvent and InternetTracking are not tested by Core (web-api-core/not-tested.ts): no request, no serving
+        // decision, one row that says so.
+        if (isNotTestedByCore(resource)) {
+          onProgress({
+            step: RUN_CORE_SCENARIOS,
+            status: 'running',
+            message: `${resource}: not tested by Web API Core`,
+            detail: { kind: 'core-progress', event: 'phase', resource, phase: 'done', outcome: 'skipped', note: 'not tested by Core' }
+          });
+          return notTestedByCoreReport(resource);
+        }
+
         const entityType = getEntityType(metadata, resource)!;
 
         // Core 2.1.0 declared-but-not-served carve-out. Decide from the two authoritative surfaces BEFORE
@@ -620,52 +648,6 @@ const sampleAndTest = (config: CoreConfig): PipelineStep<CoreContext> => ({
             }
           });
           return notServedNotApplicableReport(resource);
-        }
-
-        // EntityEvent and InternetTracking are not sampled or tested by Core (web-api-core/not-tested.ts). A required
-        // one (EntityEvent at 2.1.0) must still be served with records: declared but not served failed above with no
-        // request, and served empty fails here on one request for one record, as an empty sample would.
-        if (isNotTestedByCore(resource)) {
-          const notTested = (checked?: string): ResourceTestReport => {
-            onProgress({
-              step: RUN_CORE_SCENARIOS,
-              status: 'running',
-              message: `${resource}: not tested by Web API Core`,
-              detail: { kind: 'core-progress', event: 'phase', resource, phase: 'done', outcome: 'skipped', note: 'not tested by Core' }
-            });
-            return notTestedByCoreReport(resource, checked);
-          };
-          if (resolveNoRecordsOutcome(resource, version, false) !== 'fail') return notTested();
-          const hasRecords = await hasTopLevelRecord({
-            serverUrl: ctx.serverUrl,
-            resource,
-            entityType,
-            authToken: ctx.authToken!,
-            requester,
-            originatingSystem: { name: config.originatingSystemName, id: config.originatingSystemId }
-          }).catch((err: unknown) => {
-            if (isDeadlineError(err)) return null;
-            throw err;
-          });
-          if (hasRecords === null) {
-            onProgress({
-              step: RUN_CORE_SCENARIOS,
-              status: 'running',
-              message: `${resource}: not tested (ran out of time)`,
-              detail: { kind: 'core-progress', event: 'phase', resource, phase: 'done', outcome: 'skipped', note: 'ran out of time' }
-            });
-            return deadlineResourceReport(resource);
-          }
-          if (resolveNoRecordsOutcome(resource, version, hasRecords) === 'fail') {
-            onProgress({
-              step: RUN_CORE_SCENARIOS,
-              status: 'running',
-              message: `${resource}: required resource returned no records at the top level – failure`,
-              detail: { kind: 'core-progress', event: 'phase', resource, phase: 'done', outcome: 'failed', note: 'no top-level records' }
-            });
-            return requiredResourceNotServedReport(resource);
-          }
-          return notTested(SERVED_WITH_RECORDS);
         }
 
         onProgress({

@@ -26,7 +26,7 @@ reso-cert core --url https://api.example.com --auth-token TOKEN --resources Prop
 4. **Run scenarios** – each one builds an OData query, makes the request, and validates the response
 5. **Generate reports** with a coverage matrix showing what was tested
 
-EntityEvent and InternetTracking are not sampled or tested. Neither has a ModificationTimestamp, and the key of EntityEvent is numeric. EntityEvent is certified by its own test. Both still appear in the report, as not tested, and the types they declare are not required for full type coverage. At 2.1.0 EntityEvent is a required resource, so declaring it without serving it fails, and so does serving it with no records, which Core checks with one request for one record.
+EntityEvent and InternetTracking are not tested, and Core makes no request to either. EntityEvent is certified by its own endorsement, and neither has a ModificationTimestamp. Both still appear in the report, as not tested, and the types they declare are not required for full type coverage. A server with no Property, Member, Office or Media resource is told what to run instead: the EntityEvent endorsement when it declares EntityEvent, the Data Dictionary endorsement when it declares InternetTracking.
 
 Test values are selected using median sampling so filter tests work bidirectionally (records exist both above and below the test value).
 
@@ -235,7 +235,7 @@ src/web-api-core/
 ├── assertions.ts    # 5 assertion primitives + comparators
 ├── sampling.ts      # Field type resolution + value sampling from live data
 ├── queries.ts       # OData URL builder for each scenario type
-├── not-tested.ts    # Resources Core does not sample or test (EntityEvent, InternetTracking)
+├── not-tested.ts    # Resources Core does not test (EntityEvent, InternetTracking)
 ├── test-runner.ts   # Runs all scenarios for one resource
 └── index.ts         # Exports
 ```

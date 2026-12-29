@@ -23,7 +23,7 @@ import {
   matchedOverrides
 } from './field-override.js';
 import { rebaseNextLink } from './next-link.js';
-import { originatingSystemScopeFor } from './queries.js';
+import { ORIGINATING_SYSTEM_ID_FIELD, ORIGINATING_SYSTEM_NAME_FIELD, originatingSystemFilterClause } from './queries.js';
 import { type ScalarCandidate, collectFieldValues, selectScalarCandidates } from './scalar-selection.js';
 import type { StandardMap } from './standard-map.js';
 
@@ -211,12 +211,15 @@ export const WELL_KNOWN_RESOURCES: ReadonlyArray<{ readonly resource: string; re
 
 /**
  * Resources that MUST be available at the top level for Core 2.1.0 — if a provider declares one, it MUST be
- * served there (it MAY also be expanded). The original core standard resources (Property/Member/Office), the
- * metadata resources (Field can replace OData `$metadata`; Lookup carries enumerations; Field → Lookup), and
- * EntityEvent (change tracking). Drives the declared-but-not-served carve-out (see serving.ts): a resource in
- * this set that is determinately declared-but-not-served is a clean FAIL; anything else is Not Applicable.
+ * served there (it MAY also be expanded). The original core standard resources (Property/Member/Office) and the
+ * metadata resources (Field can replace OData `$metadata`; Lookup carries enumerations; Field → Lookup). Drives the
+ * declared-but-not-served carve-out (see serving.ts): a resource in this set that is determinately
+ * declared-but-not-served is a clean FAIL; anything else is Not Applicable.
+ *
+ * EntityEvent was on this list until 2026-12-29, when Core stopped testing it (not-tested.ts). Josh: "we should
+ * ignore EntityEvent entirely in Core. Separate endorsement."
  */
-export const REQUIRED_RESOURCES_V21 = ['Property', 'Member', 'Office', 'Field', 'Lookup', 'EntityEvent'];
+export const REQUIRED_RESOURCES_V21 = ['Property', 'Member', 'Office', 'Field', 'Lookup'];
 
 /**
  * Marker pushed into a resource's `skippedTypes` when its top-level sample page returned ZERO records — the
@@ -664,7 +667,14 @@ export const resolveTestParams = async (
   // takes precedence over OSID. The same clause scopes both the sample fetch below (so a provider that REQUIRES
   // the filter can be sampled at all) and — via `osParams` on the returned object — every resource-data
   // scenario query (buildScenarioQuery). Inert when no OriginatingSystem is configured.
-  const { clause: osScopeClause, ...osParams } = originatingSystemScopeFor(entityType.properties, originatingSystem);
+  const hasField = (name: string): boolean => entityType.properties.some(p => p.name === name);
+  const scopedOsn = originatingSystem?.name && hasField(ORIGINATING_SYSTEM_NAME_FIELD) ? originatingSystem.name : undefined;
+  const scopedOsid = originatingSystem?.id && hasField(ORIGINATING_SYSTEM_ID_FIELD) ? originatingSystem.id : undefined;
+  const osScopeClause = originatingSystemFilterClause(scopedOsn, scopedOsid);
+  const osParams: Pick<TestParams, 'originatingSystemName' | 'originatingSystemId'> = {
+    ...(scopedOsn ? { originatingSystemName: scopedOsn } : {}),
+    ...(scopedOsid ? { originatingSystemId: scopedOsid } : {})
+  };
 
   // Fetch sample records, paging to SAMPLE_TOP. A wide sample is what makes field selection meaningful: more
   // fields carry a value, and fill rate within the standard set is the ranking key. Scoped to the recipient

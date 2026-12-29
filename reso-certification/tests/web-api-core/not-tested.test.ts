@@ -1,19 +1,19 @@
 /**
- * Resources Web API Core does not sample or test: EntityEvent and InternetTracking (web-api-core/not-tested.ts).
+ * Resources Web API Core does not test: EntityEvent and InternetTracking (web-api-core/not-tested.ts).
  *
- * Josh, 2026-12-29: "removing EE and InternetTracking sampling from Core for testing". Neither has a
- * ModificationTimestamp, and EntityEvent's key is an Edm.Int64. What stays: both are still reported, and EntityEvent is
- * still a required resource at Core 2.1.0, so declaring it without serving it fails, and so does serving it empty. A
- * whole `runCoreCompliance` against a fetch-level mock, so the requests Core makes are what is checked.
+ * Josh, 2026-12-29: "we should ignore EntityEvent entirely in Core. Separate endorsement", and not InternetTracking
+ * either. Core makes no request to either and reports each as not tested. A server with nothing else Core can certify
+ * is told what to run instead. A whole `runCoreCompliance` against a fetch-level mock, so the requests Core makes are
+ * what is checked.
  */
 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { runCoreCompliance } from '../../src/sdk/core.js';
+import { NO_CERTIFYING_RESOURCE, NO_TESTED_CERTIFYING_RESOURCE, notCertifiableReason, runCoreCompliance } from '../../src/sdk/core.js';
 import type { CoreConfig } from '../../src/sdk/types.js';
-import { NOT_TESTED_BY_CORE, isNotTestedByCore, notTestedReason } from '../../src/web-api-core/not-tested.js';
+import { NOT_TESTED_BY_CORE, isNotTestedByCore, notTestedInstead, notTestedReason } from '../../src/web-api-core/not-tested.js';
 
 const BASE = 'http://not-tested.local';
 const NS = 'org.reso.metadata';
@@ -142,75 +142,91 @@ describe('resources Web API Core does not test', () => {
     await rm(outputDir, { recursive: true, force: true });
   });
 
-  it('samples neither, asks EntityEvent for one record, and reports both as not tested', async () => {
+  it('makes no request to either and reports both as not tested', async () => {
     const mock = installMock([PROPERTY, entityEvent(), INTERNET_TRACKING]);
     const result = await runCoreCompliance(makeConfig(outputDir));
 
-    expect(requestsTo(mock.calls, 'EntityEvent')).toEqual(['EntityEvent?$top=1']);
+    expect(requestsTo(mock.calls, 'EntityEvent')).toEqual([]);
     expect(requestsTo(mock.calls, 'InternetTracking')).toEqual([]);
     expect(requestsTo(mock.calls, 'Property').length).toBeGreaterThan(1);
 
     const reports = result.context.resourceReports ?? [];
-    const eventReport = reports.find(r => r.resource === 'EntityEvent');
-    const trackingReport = reports.find(r => r.resource === 'InternetTracking');
-    expect(eventReport?.summary).toMatchObject({ total: 1, failed: 0, skipped: 1 });
-    expect(eventReport?.scenarios[0].tag).toBe('resource-not-tested-by-core');
-    expect(eventReport?.scenarios[0].assertions[0].message).toBe(
-      `Not tested by Web API Core – ${notTestedReason('EntityEvent')} It is a required resource, and it is served at the top level with records.`
-    );
-    expect(trackingReport?.summary).toMatchObject({ total: 1, failed: 0, skipped: 1 });
-    expect(trackingReport?.scenarios[0].assertions[0].message).toBe(`Not tested by Web API Core – ${notTestedReason('InternetTracking')}`);
+    for (const resource of ['EntityEvent', 'InternetTracking']) {
+      const report = reports.find(r => r.resource === resource);
+      expect(report?.summary).toMatchObject({ total: 1, failed: 0, skipped: 1 });
+      expect(report?.scenarios[0].tag).toBe('resource-not-tested-by-core');
+      expect(report?.scenarios[0].assertions[0].message).toBe(`Not tested by Web API Core – ${notTestedReason(resource)}`);
+    }
     expect(reports.find(r => r.resource === 'Property')?.summary.total).toBeGreaterThan(1);
 
     const fetch = result.steps.find(s => s.name === 'Fetch metadata');
     expect(fetch?.summary).toContain('EntityEvent and InternetTracking reported as not tested by Web API Core');
   });
 
-  it('fails an EntityEvent that is served empty at Core 2.1.0, on its one request', async () => {
-    const mock = installMock([PROPERTY, entityEvent({ rows: [] })]);
-    const result = await runCoreCompliance(makeConfig(outputDir));
+  it('does not fail on EntityEvent at Core 2.1.0, whether it is served empty, answers an error or is not served', async () => {
+    // The same run without EntityEvent is the baseline: the minimal Property here does not pass every scenario.
+    installMock([PROPERTY]);
+    const baseline = await runCoreCompliance(makeConfig(outputDir, { resources: ['Property'] }));
+    const failedOf = (r: typeof baseline): number => (r.context.resourceReports ?? []).reduce((sum, each) => sum + each.summary.failed, 0);
 
-    expect(requestsTo(mock.calls, 'EntityEvent')).toEqual(['EntityEvent?$top=1']);
-    const eventReport = result.context.resourceReports?.find(r => r.resource === 'EntityEvent');
-    expect(eventReport?.scenarios[0].tag).toBe('required-resource-not-served');
-    expect(eventReport?.summary.failed).toBe(1);
-    expect(result.status).toBe('failed');
+    const cases: ReadonlyArray<{ readonly resource: MockResource; readonly status?: number }> = [
+      { resource: entityEvent({ rows: [] }) },
+      { resource: entityEvent(), status: 500 },
+      { resource: entityEvent({ served: false }) }
+    ];
+    for (const { resource, status } of cases) {
+      vi.restoreAllMocks();
+      const mock = installMock([PROPERTY, resource]);
+      if (status !== undefined) {
+        const fetchMock = vi.mocked(globalThis.fetch);
+        const answer = fetchMock.getMockImplementation();
+        fetchMock.mockImplementation(async (input, init) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          return pathOf(url)?.startsWith('EntityEvent')
+            ? odataJson({ error: { code: String(status), message: 'Down' } }, status)
+            : answer!(input, init);
+        });
+      }
+      // Named, so an EntityEvent with no entity set is in the run: a default run reads the entity sets.
+      const result = await runCoreCompliance(makeConfig(outputDir, { resources: ['Property', 'EntityEvent'] }));
+
+      expect(requestsTo(mock.calls, 'EntityEvent')).toEqual([]);
+      const report = result.context.resourceReports?.find(r => r.resource === 'EntityEvent');
+      expect(report?.scenarios[0].tag).toBe('resource-not-tested-by-core');
+      expect(report?.summary.failed).toBe(0);
+      expect(result.status).toBe(baseline.status);
+      expect(failedOf(result)).toBe(failedOf(baseline));
+    }
   });
 
-  it('fails an EntityEvent that answers its one request with an error at Core 2.1.0', async () => {
+  it('makes no request to EntityEvent at Core 2.0.0', async () => {
     const mock = installMock([PROPERTY, entityEvent()]);
-    const fetchMock = vi.mocked(globalThis.fetch);
-    const answer = fetchMock.getMockImplementation();
-    fetchMock.mockImplementation(async (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      return pathOf(url)?.startsWith('EntityEvent') ? odataJson({ error: { code: '500', message: 'Down' } }, 500) : answer!(input, init);
-    });
-    const result = await runCoreCompliance(makeConfig(outputDir));
-
-    expect(mock.calls).not.toContain('EntityEvent?$top=1000');
-    expect(result.context.resourceReports?.find(r => r.resource === 'EntityEvent')?.summary.failed).toBe(1);
-    expect(result.status).toBe('failed');
-  });
-
-  it('fails an EntityEvent that is declared but not served at Core 2.1.0, with no request to it', async () => {
-    // An EntityType with no EntitySet is in a run only when the run names it: the default reads the entity sets.
-    const mock = installMock([PROPERTY, entityEvent({ served: false })]);
-    const result = await runCoreCompliance(makeConfig(outputDir, { resources: ['Property', 'EntityEvent'] }));
-
-    expect(requestsTo(mock.calls, 'EntityEvent')).toEqual([]);
-    const eventReport = result.context.resourceReports?.find(r => r.resource === 'EntityEvent');
-    expect(eventReport?.scenarios[0].tag).toBe('required-resource-not-served');
-    expect(result.status).toBe('failed');
-  });
-
-  it('makes no request to EntityEvent at Core 2.0.0, where it is not required', async () => {
-    const mock = installMock([PROPERTY, entityEvent({ rows: [] })]);
     const result = await runCoreCompliance(makeConfig(outputDir, { version: '2.0.0' }));
 
     expect(requestsTo(mock.calls, 'EntityEvent')).toEqual([]);
-    const eventReport = result.context.resourceReports?.find(r => r.resource === 'EntityEvent');
-    expect(eventReport?.scenarios[0].tag).toBe('resource-not-tested-by-core');
-    expect(eventReport?.scenarios[0].assertions[0].message).toBe(`Not tested by Web API Core – ${notTestedReason('EntityEvent')}`);
+    expect(result.context.resourceReports?.find(r => r.resource === 'EntityEvent')?.scenarios[0].tag).toBe('resource-not-tested-by-core');
+  });
+
+  it('sends a server whose only resource is EntityEvent to the EntityEvent endorsement', async () => {
+    const mock = installMock([entityEvent()]);
+    const result = await runCoreCompliance(makeConfig(outputDir));
+
+    const fetch = result.steps.find(s => s.name === 'Fetch metadata');
+    expect(fetch?.status).toBe('failed');
+    expect(fetch?.errors).toContain(`${NO_TESTED_CERTIFYING_RESOURCE} ${notTestedInstead('EntityEvent')}`);
+    expect(requestsTo(mock.calls, 'EntityEvent')).toEqual([]);
+    expect(result.status).toBe('failed');
+  });
+
+  it('sends a server whose only certifying resource is InternetTracking to the Data Dictionary endorsement', async () => {
+    const mock = installMock([INTERNET_TRACKING]);
+    const result = await runCoreCompliance(makeConfig(outputDir));
+
+    const fetch = result.steps.find(s => s.name === 'Fetch metadata');
+    expect(fetch?.status).toBe('failed');
+    expect(fetch?.errors).toContain(`${NO_TESTED_CERTIFYING_RESOURCE} ${notTestedInstead('InternetTracking')}`);
+    expect(requestsTo(mock.calls, 'InternetTracking')).toEqual([]);
+    expect(result.status).toBe('failed');
   });
 
   it('is not tested when a run names it', async () => {
@@ -242,5 +258,19 @@ describe('the list', () => {
     expect(isNotTestedByCore('Property')).toBe(false);
     expect(isNotTestedByCore('constructor')).toBe(false);
     expect(notTestedReason('Property')).toBeUndefined();
+    expect(notTestedInstead('constructor')).toBeUndefined();
+  });
+
+  it('says what a server can be certified by, from what it declares', () => {
+    expect(notCertifiableReason(['Property', 'EntityEvent', 'InternetTracking'])).toBeUndefined();
+    expect(notCertifiableReason(['Media'])).toBeUndefined();
+    expect(notCertifiableReason(['EntityEvent', 'Field', 'Lookup'])).toBe(
+      `${NO_TESTED_CERTIFYING_RESOURCE} ${notTestedInstead('EntityEvent')}`
+    );
+    expect(notCertifiableReason(['InternetTracking', 'EntityEvent'])).toBe(
+      `${NO_TESTED_CERTIFYING_RESOURCE} ${notTestedInstead('EntityEvent')} ${notTestedInstead('InternetTracking')}`
+    );
+    expect(notCertifiableReason(['Field', 'Lookup'])).toBe(NO_CERTIFYING_RESOURCE);
+    expect(notCertifiableReason([])).toBe(NO_CERTIFYING_RESOURCE);
   });
 });
