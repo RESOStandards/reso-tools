@@ -423,4 +423,13 @@ describe('describing the session', () => {
       'Signed in as Pat Person.\nQuestions to the Assistant are available.'
     );
   });
+
+  it('shows the Cert API’s words without escape sequences', () => {
+    expect(describeSession({ kind: 'refused', status: 403, code: 'not-member', message: 'Members only.\u001b]0;title\u0007' }, EMAIL)).toBe(
+      `Signed in as ${EMAIL}.\nQuestions to the Assistant are not available. Members only.`
+    );
+    expect(describeSession({ kind: 'signed-in', person: { isAdmin: false, fullName: 'Pat\u001b[2J Person' } })).toBe(
+      'Signed in as Pat Person.\nQuestions to the Assistant are available.'
+    );
+  });
 });

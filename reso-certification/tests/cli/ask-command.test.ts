@@ -220,6 +220,37 @@ describe('the answer for a person', () => {
     expect(shown).toEqual(['Writing the answer', 'Checking', 'Writing the answer']);
   });
 
+  it('prints the answer, the reviews and the sources without escape sequences, piped or in a terminal', () => {
+    const answer = {
+      answer: 'Version 2.1\u001b]0;title\u0007 is current.\u001b[2J',
+      citations: [{ id: 'a', title: 'Versions\u001b]52;c;aGVsbG8=\u0007', ref: 'references/dd-versions.md\u001b[1A' }],
+      sectionReviews: [{ heading: 'Short\u001b[31m answer', status: 'not-confirmed', statements: ['Ratified\u0007.'] }]
+    } as const;
+    const plain = renderAnswer(answer);
+    const drawn = renderAnswer(answer, { terminal: { color: false, width: 80 } });
+    expect(plain).toBe(
+      [
+        'Version 2.1 is current.',
+        '',
+        'A reviewer could not confirm:',
+        '- Short answer: Ratified.',
+        '',
+        'Sources:',
+        '- Versions (references/dd-versions.md)'
+      ].join('\n')
+    );
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: asserting that no control character is left
+    expect(drawn).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    expect(drawn).toContain('Version 2.1 is current.');
+  });
+
+  it('passes a progress line on without escape sequences, and reads a line that differs only by them as a repeat', () => {
+    const shown: string[] = [];
+    const onStatus = withoutRepeats(text => shown.push(text));
+    for (const text of ['Checking\u001b]0;x\u0007', 'Checking', 'Writing\u001b[2K']) onStatus(text);
+    expect(shown).toEqual(['Checking', 'Writing']);
+  });
+
   it('exit code 0 for an answer', () => {
     expect(askExitCode()).toBe(0);
     expect(askExitCode(askFailure(500, 'x'))).toBe(2);

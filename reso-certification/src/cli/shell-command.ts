@@ -23,7 +23,7 @@ import { type SignedInSession, openSignedInSession } from '../sign-in/signed-in-
 import { renderAnswer, resolveAssistantOrigin, withoutRepeats } from './ask-command.js';
 import { resolveCertApiOrigin } from './cert-api-credential.js';
 import { type ProgressLine, progressLine } from './progress-line.js';
-import { type TerminalOptions, stdoutTerminal } from './terminal-markdown.js';
+import { type TerminalOptions, stdoutTerminal, withoutTerminalControls } from './terminal-markdown.js';
 
 /** How the shell reads and writes. */
 export interface ShellIo {
@@ -137,15 +137,18 @@ const signInWithCode = async (
 /** Who is signed in, and whether questions are open to them, in a person's words. */
 export const describeSession = (answer: SessionAnswer, email?: string): string => {
   if (answer.kind === 'refused') {
-    return [
-      `Signed in${email === undefined ? '' : ` as ${email}`}.`,
-      `Questions to the Assistant are not available. ${answer.message}`
-    ].join('\n');
+    return withoutTerminalControls(
+      [`Signed in${email === undefined ? '' : ` as ${email}`}.`, `Questions to the Assistant are not available. ${answer.message}`].join(
+        '\n'
+      )
+    );
   }
   const address = answer.person.email ?? email;
   const name = answer.person.fullName;
   const who = name === undefined ? address : address === undefined ? name : `${name} (${address})`;
-  return [`Signed in${who === undefined ? '' : ` as ${who}`}.`, 'Questions to the Assistant are available.'].join('\n');
+  return withoutTerminalControls(
+    [`Signed in${who === undefined ? '' : ` as ${who}`}.`, 'Questions to the Assistant are available.'].join('\n')
+  );
 };
 
 /** Lines typed at the prompt, until the end of input or a stop. */
@@ -376,8 +379,9 @@ export const terminalIo = (mask: (text: string) => string = text => text): Termi
     },
     terminal: () => stdoutTerminal(),
     status: progressLine(process.stderr, mask),
+    // Notes are plain text and can carry a server's words (a refusal, an error): shown, never acted on.
     note: text => {
-      process.stderr.write(`${mask(text)}\n`);
+      process.stderr.write(`${mask(withoutTerminalControls(text))}\n`);
     },
     close: () => {
       process.off('SIGINT', stop);

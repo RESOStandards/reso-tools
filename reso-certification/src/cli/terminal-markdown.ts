@@ -2,7 +2,8 @@
  * The Assistant's Markdown as a terminal shows it (Josh, 2026-12-06: "I wonder if we can't render the markdown as
  * something more CLI friendly?"). It covers what the Assistant writes: headings, paragraphs, bullet and numbered
  * lists, block quotes, fenced code, rules, tables, bold, italics, inline code and links. Anything else passes through
- * as written, so nothing in an answer is lost.
+ * as written, so nothing in an answer is lost, except what a terminal would act on instead of showing: escape sequences
+ * and control characters (`withoutTerminalControls`).
  *
  * Styles are ANSI codes only when `color` is on: a terminal that shows them, never a pipe, a file or NO_COLOR. Without
  * them the layout is the same in plain text: tables aligned, lists bulleted, paragraphs wrapped to `width`.
@@ -31,6 +32,27 @@ export const stdoutTerminal = (
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: an ANSI style is an escape character followed by its code
 const ANSI = /\u001b\[[0-9;]*m/g;
+
+/**
+ * The escape sequences a terminal acts on: CSI (`ESC [`, its parameters, a final byte), OSC (`ESC ]` up to BEL or
+ * ST, `ESC` and a backslash: a window title, a clipboard write, a hyperlink), the string commands DCS, SOS, PM and APC
+ * (`ESC P`, `X`, `^`, `_` up to ST) and the two-character escapes. A string command with no end is read as a
+ * two-character escape: its opening goes and the rest stays as text, so nothing after it is hidden.
+ */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching the escape sequences a terminal acts on
+const ESCAPE_SEQUENCE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[PX^_][^\u001b]*\u001b\\|[ -/]*[0-~])/g;
+
+/** Control characters but the newline and the tab: C0, DEL and C1 (which some terminals read as escapes). */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching the control characters a terminal acts on
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+
+/**
+ * Text as a terminal shows it and does not act on it: escape sequences and control characters removed, a carriage
+ * return read as a newline, newlines and tabs kept. For text from a server (the Assistant's answers, its progress and
+ * its errors), which could otherwise retitle the window, clear the screen, write to the clipboard or overwrite a line.
+ */
+export const withoutTerminalControls = (text: string): string =>
+  text.replace(/\r\n?/g, '\n').replace(ESCAPE_SEQUENCE, '').replace(CONTROL, '');
 
 /** How many columns a text takes, styles not counted. */
 export const visibleLength = (text: string): number => text.replace(ANSI, '').length;
@@ -328,6 +350,6 @@ const introduces = (block: Block | undefined, next: Block): boolean =>
 /** Markdown as a terminal shows it: one blank line between blocks, every line within `width` but an address. */
 export const renderMarkdownForTerminal = (markdown: string, opts: TerminalOptions): string => {
   const st = stylesFor(opts.color);
-  const blocks = blocksOf(markdown);
+  const blocks = blocksOf(withoutTerminalControls(markdown));
   return blocks.map((b, i) => (i === 0 ? '' : introduces(blocks[i - 1], b) ? '\n' : '\n\n') + renderBlock(b, opts, st).join('\n')).join('');
 };

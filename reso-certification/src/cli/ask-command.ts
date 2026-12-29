@@ -18,7 +18,7 @@ import {
   resolveCertApiAuthorization,
   resolveCertApiOrigin
 } from './cert-api-credential.js';
-import { type TerminalOptions, renderMarkdownForTerminal } from './terminal-markdown.js';
+import { type TerminalOptions, renderMarkdownForTerminal, withoutTerminalControls } from './terminal-markdown.js';
 
 export const ASSISTANT_ORIGIN_VARIABLE = 'RESO_ASSISTANT_ORIGIN';
 
@@ -88,7 +88,8 @@ export interface AnswerFormat {
 /**
  * The answer for a person: the answer, then what a reviewer could not confirm, then the sources. As written by
  * default; with `terminal`, drawn for it: tables as aligned columns, lists bulleted, emphasis as styles, links with
- * their addresses (terminal-markdown.ts).
+ * their addresses (terminal-markdown.ts). Either way without escape sequences or control characters: printed text is
+ * shown, never acted on, also when it is piped on to a terminal.
  */
 export const renderAnswer = (answer: AskAnswer, format: AnswerFormat = {}): string => {
   const unconfirmed = answer.sectionReviews.flatMap(review =>
@@ -98,11 +99,13 @@ export const renderAnswer = (answer: AskAnswer, format: AnswerFormat = {}): stri
   );
   const sources = answer.citations.map(citation => `- ${citation.title}${citation.ref === undefined ? '' : ` (${citation.ref})`}`);
   if (format.terminal === undefined) {
-    return [
-      answer.answer.trim(),
-      ...(unconfirmed.length > 0 ? ['', 'A reviewer could not confirm:', ...unconfirmed] : []),
-      ...(sources.length > 0 ? ['', 'Sources:', ...sources] : [])
-    ].join('\n');
+    return withoutTerminalControls(
+      [
+        answer.answer.trim(),
+        ...(unconfirmed.length > 0 ? ['', 'A reviewer could not confirm:', ...unconfirmed] : []),
+        ...(sources.length > 0 ? ['', 'Sources:', ...sources] : [])
+      ].join('\n')
+    );
   }
   const markdown = [
     answer.answer.trim(),
@@ -112,10 +115,14 @@ export const renderAnswer = (answer: AskAnswer, format: AnswerFormat = {}): stri
   return renderMarkdownForTerminal(markdown, format.terminal);
 };
 
-/** Passes each progress line on once: the Assistant repeats a line while one stage runs long, and a person needs it once. */
+/**
+ * Passes each progress line on once: the Assistant repeats a line while one stage runs long, and a person needs it once.
+ * A line is passed on without escape sequences or control characters, since it is written straight to the terminal.
+ */
 export const withoutRepeats = (onStatus: (text: string) => void): ((text: string) => void) => {
   const last: { text?: string } = {};
-  return text => {
+  return raw => {
+    const text = withoutTerminalControls(raw);
     if (text === last.text) return;
     last.text = text;
     onStatus(text);
