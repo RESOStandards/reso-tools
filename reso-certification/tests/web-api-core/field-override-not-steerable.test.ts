@@ -70,8 +70,8 @@ const resolve = (specs: ReadonlyArray<string>) =>
   );
 
 describe('timestamp selection is overridable, and an override cannot steer it into a vacuous pass', () => {
-  // Declined on 2026-10-03, for the vacuous pass described above. Allowed on 2026-11-03 (Josh: "we should always default
-  // to ModificationTimestamp but still let them modify") with the field required to hold a past value, so the now()
+  // Declined on 2026-10-03, for the vacuous pass described above. Allowed on 2026-11-03, with ModificationTimestamp
+  // still the default and the named field required to hold a past value, so the now()
   // comparisons always compare something (selectTimestampFields; timestamp-override.test.ts covers the refusals).
   it('reports a datetime override as applied', async () => {
     const params = await resolve(['Property.ModificationTimestamp']);

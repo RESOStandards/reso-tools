@@ -49,7 +49,7 @@ describe('isSampleComplete — @odata.nextLink completeness', () => {
 });
 
 // `not(field le sentinel)` must return every record. The sentinel therefore has to sit strictly below the
-// field's floor — -1 for the non-negative fields Josh cited (beds/baths/price), lower still for a signed one.
+// field's floor — -1 for non-negative fields such as beds, baths and price, lower still for a signed one.
 describe('integerNotSentinelFor — the not() sentinel sits below the field floor', () => {
   it('is exactly -1 for a non-negative field (the old Commander value)', () => {
     expect(integerNotSentinelFor([3, 1, 4, 1, 5])).toBe(-1); // min 1 → clamp to -1
@@ -253,7 +253,7 @@ const sampleForPastness = async (records: ReadonlyArray<Record<string, unknown>>
 
 // The classifier that keeps "every value is in the future" apart from "there was nothing to compare". An
 // Array.some returns false for both, and they demand opposite verdicts — the first certifies the operator, the
-// second certifies nothing (Josh: a set of nulls that "checks out logically" must not be issued a cert).
+// second certifies nothing: a set of nulls that checks out logically is still not certified.
 describe('nowFieldPastnessFor — three states, never two (#315)', () => {
   it('has-past when sampling already steered the now() scenarios onto a past-capable field', () => {
     expect(nowFieldPastnessFor('ShowingStartTime', 'OriginalEntryTimestamp', [{ OriginalEntryTimestamp: PAST }], NOW)).toBe('has-past');

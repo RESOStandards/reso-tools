@@ -181,8 +181,8 @@ describe('the Data Dictionary rule', () => {
     expect(ddValidForCertification({ ...strict, limit: undefined } as DDConfig)(ddSteps('passed'))).toEqual(CERTIFIABLE);
   });
 
-  // RESO samples up to 100,000 records per resource, and providers asked to go higher for a more accurate sample
-  // (Josh, 2026-11-09: "we let them go higher, just not lower unless they don't have records"). A limit at or above
+  // RESO samples up to 100,000 records per resource, and providers asked to go higher for a more accurate sample. A
+  // provider may go higher, never lower, unless the server has fewer records. A limit at or above
   // the default is that larger sample and certifies; a server with fewer records gives all it has either way.
   it('is valid when the run set a sample limit at or above the default of 100,000', () => {
     expect(ddValidForCertification({ ...strict, limit: 100000 } as DDConfig)(ddSteps('passed'))).toEqual(CERTIFIABLE);
@@ -316,7 +316,7 @@ describe('the Add/Edit rule', () => {
 });
 
 /**
- * No certification passes on zero records (Josh, 2026-11-04: "no Cert should work with 0 records across the board").
+ * No certification passes on zero records.
  *
  * Found on a Data Dictionary 2.1 cloud run that made one request, received no records and passed every step, because
  * nothing in the Data Dictionary run counted what it received. Web API Core failed an empty REQUIRED resource, but a

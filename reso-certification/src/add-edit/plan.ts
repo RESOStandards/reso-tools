@@ -6,8 +6,8 @@ import type { ScenarioName } from './types.js';
  * `return=representation` (or both) for each action being tested". So a run tests the actions and formats it is
  * given, and passing those is a pass.
  *
- * A run is given them: nothing is tested by default (Josh, 2026-11-03: running everything "could have unintended side
- * effects, they may not expect us to try and delete something"). `planAddEditTests` requires the actions, and the
+ * A run is given them: nothing is tested by default, since running everything could have side effects a provider does
+ * not expect, such as a delete. `planAddEditTests` requires the actions, and the
  * formats of each create or update among them. `readAddEditSelection` reads a partial selection, such as the
  * command line's flags over a configuration that supplies the rest, and only checks what it is given.
  */

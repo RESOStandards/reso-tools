@@ -172,11 +172,10 @@ describe('emptyVerdict — ne / gt / lt depend on distinct count + completeness'
   });
 });
 
-// #315 / Josh, 2026-10-01. Two rulings, both about what an EMPTY result means for `lt/le now()`:
-//   "lt-now and le-now would just be false on a future date, which is correct."  → empty must not fail there, and
-//   because we can prove it, the operator is still certified: empty is a PASS.
-//   "a set with null everything across the board that checks logically still shouldn't be issued a cert, we didn't
-//   actually compare anything."                                                   → and that pass must never be
+// #315. Two rules, both about what an EMPTY result means for `lt/le now()`:
+//   lt now() and le now() are false on a future date, which is correct  → empty must not fail there, and because we
+//   can prove it, the operator is still certified: empty is a PASS.
+//   a set that is null across the board compared nothing, however logically it checks  → and that pass must never be
 //   reachable when nothing was compared.
 // `ne now()` is the exception that proves the rule: a future value IS != now, so it matches, and empty stays a defect.
 describe('emptyVerdict — what empty means for lt/le now() is decided by the field\u2019s own sampled data', () => {

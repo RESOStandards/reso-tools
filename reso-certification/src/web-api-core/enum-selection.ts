@@ -153,12 +153,12 @@ export const selectEnumCandidates = (
   wantRep: (rep: EnumRepresentation) => boolean,
   overrides: FieldOverrides = NO_FIELD_OVERRIDES
 ): ReadonlyArray<EnumCandidate> => {
-  // Each slot has a condition a field must meet to be a candidate at all (Josh, 2026-11-03: "the ranking is standard
-  // first, most populated, and must have all values present"). A multi-valued field must have all of many: the two
+  // Each slot has a condition a field must meet to be a candidate at all: the ranking is standard first, then most
+  // populated, and the field must have all its values present. A multi-valued field must have all of many: the two
   // values the spec gives a multi-valued enumeration (Core §3.3), which its has + and, any() and all() tests use. With
-  // one, those tests ran on one value and passed: FBS's RentIncludes held only `None`, and InteriorFeatures held two
-  // ("we need to always try and fill in both multi values on the multi tests, otherwise go to the next field"). A
-  // single-valued field needs one value, which every candidate has.
+  // one, those tests ran on one value and passed: on one server RentIncludes held only `None`, and InteriorFeatures held
+  // two. The multi tests always fill in both values, or go to the next field. A single-valued field needs one value,
+  // which every candidate has.
   const fillsItsSlot = (c: EnumCandidate): boolean => !isMultiRep(c.representation) || c.distinctValueCount >= MIN_DISCRIMINATING_VALUES;
   const candidates = properties
     .map(p => buildCandidate(p, records, enumTypes, standardMap, resource, wantRep))

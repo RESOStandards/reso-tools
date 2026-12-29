@@ -4,7 +4,7 @@
  * Each file the run read is written at its manifest path, from its own bytes: a zip inside a folder becomes a folder
  * named for the zip, never a zip inside the zip. The packed zip is then fingerprinted and must carry the input's
  * fingerprint, so a packing fault stops here and not in the cloud. Always one zip, even from a single `.json`, at a
- * low compression level: it is fast, and RESO Common Format compresses well even so (Josh, 2026-11-03).
+ * low compression level: it is fast, and RESO Common Format compresses well even so.
  */
 
 import { createWriteStream } from 'node:fs';

@@ -5,8 +5,7 @@ import type { StandardMap } from '../../src/web-api-core/standard-map.js';
 
 /**
  * The timestamp slot defaults to ModificationTimestamp and a provider may name another, as the Commander's
- * `TimestampField` allowed (Josh, 2026-11-03: "we should always default to ModificationTimestamp but still let them
- * modify. DD tests the ModTS rule explicitly.").
+ * `TimestampField` allowed. The Data Dictionary tests the ModificationTimestamp rule itself.
  */
 
 const standardMapFor = (standardFields: ReadonlyArray<string>): StandardMap => ({

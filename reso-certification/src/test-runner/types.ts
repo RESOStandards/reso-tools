@@ -104,7 +104,7 @@ export interface ScenarioResult {
 
 /**
  * The records an Add/Edit run created, and what became of them. When delete is tested, the run removes every record it
- * created (Josh, 2026-11-03: "we do need to remove anything that was created"). When it is not, it deletes nothing, since
+ * created. When it is not, it deletes nothing, since
  * the server may not support it and the provider did not ask, and names what it left.
  */
 export interface AddEditCleanup {

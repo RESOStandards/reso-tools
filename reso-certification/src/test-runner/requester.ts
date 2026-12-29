@@ -74,7 +74,7 @@ export const createSessionRequester = (session: ResilienceSession): ODataRequest
  * 429 falls back to the long `defaultRetryWaitMs` — rate-limit windows are long, a 503
  * is usually a transient blip. Both honor a Retry-After header when present.
  */
-/** Cert's per-request timeout: 15 min. Some legitimate paged reads run this long (Josh's call). */
+/** Cert's per-request timeout: 15 min. Some legitimate paged reads run this long. */
 const CERT_REQUEST_TIMEOUT_MS = 15 * 60_000;
 
 /** The two statuses that mean "reachable, come back later" — the only ones cert retries. */

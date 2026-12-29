@@ -12,8 +12,8 @@ const { describeSchemaErrors } = require(resolve(import.meta.dirname, '../../src
  * operator nothing.
  *
  * The fix is to make that line carry the state, NOT to print it less often. Printing per error class once
- * and then going quiet was the first attempt and it was wrong for a reason worth writing down (Josh,
- * 2026-10-16): **a page with errors that prints nothing reads as a page that passed.** Silence is not a safe
+ * and then going quiet was the first attempt and it was wrong for a reason worth writing down: **a page with
+ * errors that prints nothing reads as a page that passed.** Silence is not a safe
  * default when the subject is a failure. So every page with errors emits a line, and the line carries the
  * running totals and the per-class breakdown.
  *

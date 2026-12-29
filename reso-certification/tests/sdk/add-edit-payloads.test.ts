@@ -43,7 +43,7 @@ beforeEach(() => {
 let lastOutputDir = '';
 
 /**
- * A run is told what to test (Josh, 2026-11-03), so a test that is about something else names a selection: the
+ * A run is told what to test, so a test that is about something else names a selection: the
  * actions it gives, or all three, with both formats for a create or an update among them. A test about the
  * selection itself passes its own.
  */
@@ -84,8 +84,7 @@ const writes = (): ReadonlyArray<string> => sent.filter(line => /^(POST|PATCH|DE
 const CREATE_PAYLOADS = { createSucceeds: sample('create-succeeds.json'), createFails: sample('create-fails.json') };
 
 describe('an Add/Edit run that is not told what to test', () => {
-  // Josh, 2026-11-03: running everything "could have unintended side effects, they may not expect us to try and delete
-  // something". A run with payloads for every action still tests none of them unless it is told to.
+  // Running everything could have side effects a provider does not expect, such as a delete. A run with payloads for every action still tests none of them unless it is told to.
   it('refuses before writing anything, naming what to choose', async () => {
     const everything = {
       ...CREATE_PAYLOADS,

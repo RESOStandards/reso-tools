@@ -1,11 +1,11 @@
 /**
  * computeVariationsV2 — `strategy` records where a mapping CAME FROM, and review state never rewrites it.
  *
- * The model (Josh, 2026-10-03):
- *   - `strategy` is "what the tool used to check their results, and it never changes". Its values are
+ * The model:
+ *   - `strategy` is what the tool used to check a provider's results, and it never changes. Its values are
  *     `Substring` and `Edit Distance` (the tool's own matching), `Admin Review` (an admin put the mapping in),
  *     and `Fast Track` (it came from Fast Track). All four are legitimate strategies: the enum is correct.
- *   - `isAdminReview` is "the output of the admin review process" — an admin AUTHORED this mapping. It does
+ *   - `isAdminReview` is the output of the admin review process — an admin AUTHORED this mapping. It does
  *     not mean a review is open, and it does not mean the entry was submitted for Fast Track.
  *   - An entry that merely has an admin review OPEN on it still has whatever strategy produced its mapping.
  *

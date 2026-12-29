@@ -5,8 +5,8 @@ import { resolveTestParams } from '../../src/web-api-core/sampling.js';
 import type { StandardMap } from '../../src/web-api-core/standard-map.js';
 
 /**
- * Sampling pages to the 1000-record target instead of keeping whatever the first `$top=1000` returned
- * (Josh, 2026-10-03: "if we can page we need to sample up to 1000"). The motivation is selection quality:
+ * Sampling pages to the 1000-record target instead of keeping whatever the first `$top=1000` returned.
+ * The motivation is selection quality:
  * field ranking filters to the standard elements and then ranks on fill rate within the sample, so a provider
  * whose page size caps below the target silently degraded both the ranking and the type coverage.
  *

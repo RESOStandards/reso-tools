@@ -1442,7 +1442,7 @@ const MAX_SCHEMA_FIELDS_LOGGED = 5;
  * sentence that was impossible to ignore and told the operator nothing.
  *
  * The fix is to make the line CARRY the state, not to print it less often. Announcing each error class once
- * and then going quiet was the first attempt and it was wrong for a specific reason (Josh, 2026-10-16):
+ * and then going quiet was the first attempt and it was wrong for a specific reason:
  * **a page with errors that prints nothing reads as a page that passed.** Silence is not a safe default when
  * the subject is a failure. So every page with errors emits a line, every time.
  *

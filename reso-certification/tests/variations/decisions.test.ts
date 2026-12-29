@@ -1,11 +1,10 @@
 /**
  * Marking a variations report the way the review UI marks it.
  *
- * The flow, in Josh's words (2026-10-04): "we got a variations report, we're submitting it for
- * review as Admin on behalf of the provider, then, after we started the review, we selected FT on
- * the item I mentioned, and added a comment about it as admin." And the constraint that fixes the
- * shape: "client passes the variations report and comments and the backend should do everything from
- * there", which "should make the same output as if a user is on the UI".
+ * The flow: a variations report arrives; an admin submits it for review on the provider's behalf,
+ * starts the review, marks an item for Fast Track and adds a comment about it. The constraint that
+ * fixes the shape: the client passes the variations report and its comments, and the backend does
+ * everything from there, with the same output as a user on the review UI.
  *
  * So there is ONE request and marking is a FIELD ON THE CHANGE, not a second call. The service
  * declares `ignore`, `flaggedForFastTrack` and `conversations` on a change and derives the pool
@@ -129,8 +128,8 @@ describe('an action becomes a flag on the entry it names', () => {
 
 describe('a comment names who may read it', () => {
   it('appends the comment with the report’s organization as its audience', () => {
-    // Josh: "it's from Admin targeted at providerUoi", "anyone who has an account at providerUoi
-    // sees it". No `from`: that is filled from the auth context, which a client cannot read.
+    // A comment is from the admin, addressed to `providerUoi`, and anyone with an account there sees
+    // it. No `from`: that is filled from the auth context, which a client cannot read.
     const out = apply([
       { resourceName: 'Property', fieldName: 'LeaseTerm', lookupValue: 'Months - 4', comment: 'DD has no 4-month term.' }
     ]);

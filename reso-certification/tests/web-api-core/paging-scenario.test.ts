@@ -151,7 +151,7 @@ describe('runPagingScenario — Check B: forward gt-walk (server-driven paging)'
     // all four green while this file caught it immediately. They are replaced by this one, which
     // calls the function.
     //
-    // The pass is correct, and the rule is simple (Josh, 2026-10-05): an empty result is a legitimate
+    // The pass is correct, and the rule is simple: an empty result is a legitimate
     // outcome — an empty `value` array with no nextLink — and ANY resource with one page or zero
     // pages would have no nextLink. So there is nothing for the check to fault. A `gt` filter that
     // matches nothing is conformant, not inconclusive, which is why this branch passes rather than

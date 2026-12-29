@@ -24,8 +24,8 @@ import type { ODataResponse } from './types.js';
 /**
  * The headers a capture KEEPS. Anything not named here is dropped.
  *
- * An allowlist, not a filter on credentials. Josh, 2026-10-15: "having required headers and default
- * empty makes more sense than filtering out auth."
+ * An allowlist, not a filter on credentials: the headers a capture needs are named, and everything else
+ * is left out by default.
  *
  * The difference is which way the rule fails. A denylist has to anticipate every place a credential
  * can live — `Authorization`, `X-Api-Key`, `X-Auth-Token`, whatever a provider invents next — and

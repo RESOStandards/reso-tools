@@ -148,7 +148,7 @@ describe('Core 2.1.0 declared-but-not-served carve-out (end-to-end)', () => {
     expect(sampledResources(mock.calls)).toContain('Property');
   });
 
-  // No certification passes on zero records (Josh, 2026-11-04). An empty optional resource is Not Applicable, so a run
+  // No certification passes on zero records. An empty optional resource is Not Applicable, so a run
   // on optional resources alone used to pass having tested nothing.
   it('2.1.0: a run whose only resource returned no records FAILS, and cannot certify, though the resource is Not Applicable', async () => {
     mock = installMock({

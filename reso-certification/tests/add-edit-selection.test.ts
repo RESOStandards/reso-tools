@@ -130,9 +130,8 @@ describe('an update or a delete whose payload names no record', () => {
   });
 });
 
-// Josh, 2026-11-03: "we do need to remove anything that was created ... if that server also supports delete (some
-// won't) and the provider asks us to test that too". And when delete is not tested: "we need to leave it be", and "we
-// can tell them there are undeleted records".
+// A run removes everything it created when the server supports delete (some do not) and the provider asks for delete to
+// be tested. When delete is not tested, the run leaves what it created and tells the provider which records remain.
 describe('the records a run created', () => {
   const BOTH = ['representation', 'minimal'];
   const statusOf = async (key: string): Promise<number> => (await fetch(`${serverUrl}/Property('${encodeURIComponent(key)}')`)).status;

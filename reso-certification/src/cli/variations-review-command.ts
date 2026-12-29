@@ -105,8 +105,8 @@ const csvCell = (value: unknown): string => {
  * A mapping that names a field and no resource is INCOMPLETE, not a statement that the resource
  * is the same one. Filling the gap from the row's own identity would be a guess written into a
  * sheet that someone then acts on, and a wrong guess is indistinguishable from a real mapping
- * once it is in the file. Josh, 2026-10-15: "we should always have the suggested elements filled
- * in, not assume that because one is missing that it's the same resource."
+ * once it is in the file. The suggested elements are always filled in, and a missing one is never
+ * assumed to be the same resource.
  *
  * So an incomplete mapping exports incomplete, and the decisions planner refuses it by name. That
  * refusal is the correct outcome: the row cannot be acted on until the suggestion that produced it

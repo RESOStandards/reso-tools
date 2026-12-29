@@ -578,8 +578,8 @@ export const NO_RECORDS_RECEIVED =
   'The server returned no records for any resource, so there was nothing to check against the Data Dictionary. A system can only be certified on records it serves.';
 
 /**
- * Fail the replication step when it received no records (Josh, 2026-11-04: "no Cert should work with 0 records across
- * the board"). A Data Dictionary 2.1 cloud run made one request, received nothing, and passed every step. Exported so
+ * Fail the replication step when it received no records: no certification passes with zero records. A Data Dictionary
+ * 2.1 cloud run made one request, received nothing, and passed every step. Exported so
  * the check can be tested without a server.
  */
 export const checkRecordsReceived: TestFunction<DDContext> = async ctx => {

@@ -30,7 +30,7 @@
  *
  * Overrides apply to the Integer, Decimal, Date, Timestamp and enumeration families. The timestamp slot keeps its own
  * ranker (`rankDatetimeFields`: `ModificationTimestamp` first, then DD-standard by usage) as its default, and a named
- * datetime field replaces it, so a run can name the field a Core 2.0.0 report used (Josh, 2026-11-03). The named field
+ * datetime field replaces it, so a run can name the field a Core 2.0.0 report used. The named field
  * then serves the `lt/le now()` pair too (`selectTimestampFields`).
  *
  * Because an override changes *what was tested*, every applied override is recorded on the test

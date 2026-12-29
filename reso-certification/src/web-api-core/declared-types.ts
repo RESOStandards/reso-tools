@@ -1,10 +1,9 @@
 /**
  * Which Core data types a resource DECLARES: a standard or local field whose metadata type is that type.
  *
- * All data types are required for Web API Core when the server has them, whether in standard or local fields (Josh,
- * 2026-11-12). "Has" is what the metadata declares: "if they have the types they have to fail if they don't provide some
- * field that can be sampled with that type", and "if they don't have the types then we can pass them without them, but
- * we must never have seen them". So a type declared on a resource tested must be met (a field of it sampled, two values
+ * All data types are required for Web API Core when the server has them, whether in standard or local fields. "Has" is
+ * what the metadata declares: a server that declares a type fails if it provides no field that can be sampled with that
+ * type, and a server passes without a type only when the type was never seen. So a type declared on a resource tested must be met (a field of it sampled, two values
  * for a multi-valued lookup) and its tests must pass; only a type no resource tested declares is excused. A declared
  * field left empty is not an excuse.
  *
@@ -14,8 +13,8 @@
  * failure this exists to catch (a certified run that met no single lookup on a resource carrying lookups).
  *
  * Each declaring field carries how many sampled records hold a value in it, so a run that cannot meet a declared type
- * can suggest which fields to name (Josh, 2026-11-12: "they need to tell us which ones to use for that type, and we can
- * suggest a list of top N fields based on population for that type"). Only a resource that returned records is read:
+ * can suggest which fields to name: the provider says which fields to use for the type, and the run suggests the most
+ * populated fields of that type. Only a resource that returned records is read:
  * a declared resource with no records has nothing to sample, and is Not Applicable under the serving rules.
  */
 

@@ -53,8 +53,8 @@ export interface ScenarioResult {
   /**
    * Why a skip does not count against a type the server has (type-coverage.ts): the test does not apply to this server,
    * the run deadline stopped it, or an earlier failure in the run already fails it. ABSENT on a skip means the test did
-   * not pass, so a skip reason added later counts against the server until someone marks it excused on purpose (Josh,
-   * 2026-11-12: "if they have that type in at least one field, it's a fail if they don't pass on it").
+   * not pass, so a skip reason added later counts against the server until someone marks it excused on purpose: a
+   * server that has a type in at least one field fails unless it passes on it.
    */
   readonly skipKind?: SkipKind;
   readonly assertions: ReadonlyArray<AssertionResult>;
@@ -653,7 +653,7 @@ const runOneExpandNav = async (
     assertions.push(responseCheck);
     if (!responseCheck.passed) {
       // Status IS 200 but the OData envelope is malformed (missing/invalid OData-Version, null body) — a
-      // served-but-broken expansion response ("we saw it, tested it, it outright fails") → determinate FAIL.
+      // served-but-broken expansion response (seen, tested and failed outright) → determinate FAIL.
       return { tag, name, passed: false, skipped: false, assertions, duration: Date.now() - start, requestLatency, requestUrl: query.url };
     }
     // Null/non-object parent entries (a malformed `{value:[null]}` base collection) are filtered out once here so
@@ -662,8 +662,8 @@ const runOneExpandNav = async (
     const records = extractRecords(response.body).filter((r): r is Record<string, unknown> => r != null && typeof r === 'object');
     // A 2xx expansion MUST return a JSON array — `[]` when empty, else a Collection of ${nav.targetType} entities
     // (RESO Core). Shape-check every parent's PRESENT nav value: a non-array (null/object/scalar) OR an array
-    // carrying a non-entity element is malformed → determinate FAIL. (An ABSENT nav is left to pass — open Q with
-    // Josh: must a 2xx expand of an advertised nav carry it as `[]`?) Parent records are null-guarded.
+    // carrying a non-entity element is malformed → determinate FAIL. (An ABSENT nav is left to pass — an open
+    // question: must a 2xx expand of an advertised nav carry it as `[]`?) Parent records are null-guarded.
     const shapeErr = records
       .filter((r): r is Record<string, unknown> => r != null && typeof r === 'object' && nav.name in r && r[nav.name] !== undefined)
       .map(r => collectionShapeError(r[nav.name]))
@@ -914,7 +914,7 @@ export const executeStandardScenario = async (
     const records = extractRecords(response.body);
     if (records.length === 0) {
       // The server ACCEPTED the operator (200) — that vetoes an all-reject gap → accepted. But whether an
-      // empty result is legitimate depends on the operator: emptyVerdict encodes Josh's rule that a value we
+      // empty result is legitimate depends on the operator: emptyVerdict encodes the rule that a value we
       // SAMPLED from the field must come back for a guaranteed-match operator (eq/gt/…/has/any and the `-1`
       // sentinel `not`), so empty there is a determinate FAIL; `ne` over a single-valued COMPLETE resource is
       // a determinate PASS; anything else is inconclusive → keep looking (retry the next candidate).
@@ -1053,7 +1053,7 @@ const walkCandidateLadder = async (
 
 /** The scalar slots that carry a RESO-first candidate ladder. `datetime` is absent on purpose: the timestamp
  *  field is NOT ranked by this mechanism — `ModificationTimestamp` is required on every standard resource and is
- *  the only field guaranteed to be <= now, so `selectTimestampField` keeps choosing it (issue #315, per Josh). */
+ *  the only field guaranteed to be <= now, so `selectTimestampField` keeps choosing it (issue #315). */
 type ScalarSlot = 'integer' | 'decimal' | 'date';
 
 /** Substitute an integer candidate's field + its OWN statistics into the integer slot, so an alternate is never
@@ -1118,7 +1118,7 @@ export const withTimestampWarning = (
 /** The `now()`-ORDERED datetime scenarios: `lt now()` and `le now()`. These are the only scenarios whose field must
  *  carry a value at or before now — `ne now()` is satisfied by future values too. They run on
  *  `timestampFieldForNow` when the resource has such a field, rather than on the general timestamp slot, which is
- *  free to be a well-populated future-dated field (#315, Josh 2026-10-01). */
+ *  free to be a well-populated future-dated field (#315). */
 const isNowOrderedScenario = (scenario: CoreScenario): boolean =>
   scenario.category === 'filter' &&
   scenario.dataType === 'datetime' &&
@@ -1222,8 +1222,8 @@ export const runEnumFamilyScenario = async (
   // determinate result). We deliberately do not cap: a provider may restrict $filter to a subset of its
   // enum fields (returning 400 on the rest), so a queryable field can sit at any rank; a cap could skip it
   // and — worse — leave us reporting one of the 400s. Ranking is uncorrelated with filterability.
-  // A test that takes two values runs only on a field that fills in both; otherwise it goes to the next field (Josh,
-  // 2026-11-03), never runs on one value, as FBS's RentIncludes did with `None`.
+  // A test that takes two values runs only on a field that fills in both; otherwise it goes to the next field,
+  // never runs on one value, as one server's RentIncludes did with `None`.
   const takesTwoValues = 'valueParam2' in scenario && scenario.valueParam2 !== undefined;
   const eligible = candidates.filter(
     c => scenarioTargetsRep(scenario, c.representation) && opValidForRep(op, c.representation) && (!takesTwoValues || c.values.length >= 2)

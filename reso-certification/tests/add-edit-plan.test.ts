@@ -4,7 +4,7 @@ import { type AddEditTestPlan, describePlan, payloadsFor, planAddEditTests, read
 /**
  * RCP-010 lets a provider implement "as many or as few actions as makes sense for their business case", and asks
  * those being certified to say which of `return=minimal` and `return=representation` they support "for each action
- * being tested". A run tests what it is given, and nothing by default (Josh, 2026-11-03).
+ * being tested". A run tests what it is given, and nothing by default.
  */
 
 const BOTH = ['representation', 'minimal'];
@@ -29,8 +29,8 @@ const selectionProblemsOf = (options: PlanOptions): string => {
 };
 
 describe('what an Add/Edit run tests', () => {
-  // Josh, 2026-11-03: running everything "could have unintended side effects, they may not expect us to try and delete
-  // something". So a run is told what to test.
+  // Running everything could have side effects a provider does not expect, such as a delete, so a run is told what to
+  // test.
   it('tests nothing it is not told to: the actions are required, and the formats of a create or an update', () => {
     expect(problemsOf({})).toContain('Choose the actions to test: create, update, delete. Nothing is tested unless it is chosen.');
     expect(problemsOf({ formats: { create: BOTH } })).toContain('Choose the actions to test');
