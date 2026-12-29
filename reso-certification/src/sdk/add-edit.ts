@@ -5,6 +5,7 @@ import { runAllScenarios } from '../add-edit/index.js';
 import { type AddEditTestPlan, PAYLOAD_FILES, SUCCEEDS_SCENARIOS, describePlan, payloadsFor, planAddEditTests } from '../add-edit/plan.js';
 import { type Payloads, payloadSourceProblems, providedPayloadProblems } from '../add-edit/run-checks.js';
 import { readPayloads } from '../add-edit/test-runner.js';
+import { warningLines, warningsSentence } from '../test-runner/helpers.js';
 import {
   buildResourceUrl,
   fetchMetadata,
@@ -300,12 +301,20 @@ const runTests = (config: AddEditConfig): PipelineStep<AddEditContext> => ({
     const recordsWritten = recordsWrittenBy(testReport.scenarios);
     const status = failed > 0 || recordsWritten === 0 ? ('failed' as const) : ('passed' as const);
     const cleanup = testReport.cleanup ?? { removed: [], notRemoved: [], left: [] };
+    const warnings = warningLines(testReport.scenarios).length;
 
     return {
       context: { ...ctx, testReport },
       status,
-      summary: `${recordsWritten === 0 ? `${NO_RECORDS_WRITTEN} ` : ''}${passed} passed, ${failed} failed (${testReport.scenarios.length} scenarios)${describeCleanup(cleanup)}`,
-      counts: { total: testReport.scenarios.length, passed, failed, [RECORDS_TESTED]: recordsWritten },
+      summary: `${recordsWritten === 0 ? `${NO_RECORDS_WRITTEN} ` : ''}${passed} passed, ${failed} failed (${testReport.scenarios.length} scenarios)${warningsSentence(warnings)}${describeCleanup(cleanup)}`,
+      // The warning count is added only when there are warnings, so a run without any reports what it did before.
+      counts: {
+        total: testReport.scenarios.length,
+        passed,
+        failed,
+        [RECORDS_TESTED]: recordsWritten,
+        ...(warnings > 0 ? { warnings } : {})
+      },
       ...(recordsWritten === 0 ? { errors: [NO_RECORDS_WRITTEN] } : {}),
       // What was tested, for the reports (RCP-010: "Certification reports will show which actions … were tested"), and
       // what became of the records the run created, by key, for the provider's detailed report.
