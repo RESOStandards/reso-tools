@@ -26,7 +26,7 @@ import { Command } from 'commander';
 import { startMockServer, stopMockServer } from '../add-edit/mock/server.js';
 import { ADD_EDIT_ACTIONS, ADD_EDIT_FORMATS } from '../add-edit/plan.js';
 import { type CloudRunConfig, whyNoCloudRunBeforeRun } from '../cloud/local-run.js';
-import { listCloudRunStatus, reserveCloudRun } from '../cloud/runs.js';
+import { linkCloudRunFile, listCloudRunFiles, listCloudRunStatus, reserveCloudRun, saveCloudRunFile } from '../cloud/runs.js';
 import { startCloudRun } from '../cloud/start.js';
 import { cliCredentialsTokenProvider } from '../cloud/update-tokens.js';
 import { subscribeToCloudUpdates } from '../cloud/updates.js';
@@ -94,6 +94,7 @@ import {
   offerCloudRuns,
   planCloudRuns
 } from './cloud-command.js';
+import { runCloudFiles } from './cloud-files.js';
 import { STATUS_READ_LIMIT, cloudWatchPrerequisite, runCloudWatch } from './cloud-watch.js';
 import { formatPlan, planDecisionPush } from './decisions-command.js';
 import { overrideRenameNotice, removedPreferFields } from './deprecations.js';
@@ -1261,6 +1262,55 @@ cloudCmd
 
 /** Collects a repeatable option's values, in the order given. No default, so the help shows none. */
 const repeatable = (value: string, previous: ReadonlyArray<string> | undefined): ReadonlyArray<string> => [...(previous ?? []), value];
+
+// What a run stored for one recipient, passed or not: its reports, the server's metadata as XML and the RESO metadata
+// report. Both identifiers are the ones `cloud status` shows, in its request and recipient columns.
+cloudCmd
+  .command('files')
+  .description(
+    "List the files a cloud run stored for one recipient, passed or not, and save them – the request and recipient as 'cloud status' shows them"
+  )
+  .argument('<request>', 'The request id, for example production-T00000000-1700000000000')
+  .argument('<recipient>', 'The recipient and system, for example M00000123-50000')
+  .option('--get <file>', 'Save this file; repeat for more', repeatable)
+  .option('--all', 'Save every file the run stored')
+  .option('--out <dir>', 'Where to save (default: ./<request>/<recipient>). A file already there is never overwritten')
+  .option('--json', 'Print the listing exactly as the service returned it')
+  .action(
+    async (
+      certificationRequestId: string,
+      recipientConfigId: string,
+      opts: { get?: ReadonlyArray<string>; all?: boolean; out?: string; json?: boolean }
+    ) => {
+      try {
+        const bearerToken = await mintOAuth2ClientCredentialsToken();
+        const auth = { fromCli: true, ...(bearerToken ? { bearerToken } : {}) };
+        const run = { ...auth, certificationRequestId, recipientConfigId };
+        if (opts.json) {
+          console.log(maskSecrets(JSON.stringify(await listCloudRunFiles(run), null, 2)));
+          return;
+        }
+        process.exitCode = await runCloudFiles(
+          {
+            certificationRequestId,
+            recipientConfigId,
+            get: opts.get ?? [],
+            all: opts.all === true,
+            ...(opts.out === undefined ? {} : { outDir: opts.out })
+          },
+          {
+            list: () => listCloudRunFiles(run),
+            link: fileName => linkCloudRunFile({ ...run, fileName }),
+            save: saveCloudRunFile,
+            say: line => console.log(maskSecrets(line))
+          }
+        );
+      } catch (error) {
+        console.error('Error:', maskSecrets(error instanceof Error ? error.message : String(error)));
+        process.exitCode = 2;
+      }
+    }
+  );
 
 // `cloud watch` follows runs over RESO's live updates (a WebSocket) instead of polling. The token comes from the same
 // chain as `cloud status`, minted again on every connect so a reconnect never presents an expired one.

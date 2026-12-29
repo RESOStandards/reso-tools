@@ -154,9 +154,13 @@ export type {
 
 export {
   CLOUD_ENDORSEMENT,
+  fetchCloudRunFile,
+  linkCloudRunFile,
+  listCloudRunFiles,
   listCloudRunStatus,
   requestUploadSlot,
   reserveCloudRun,
+  saveCloudRunFile,
   submitCloudRun,
   uploadToSlot
 } from './cloud/runs.js';
@@ -224,6 +228,10 @@ export { CLOUD_UPDATES_URL_VARIABLE, ensureSecureWebSocketUrl, resolveCloudUpdat
 export type {
   AcceptedCloudRun,
   CloudEndorsementName,
+  CloudRunFile,
+  CloudRunFileLink,
+  CloudRunFiles,
+  CloudRunFilesInput,
   CloudRunRecipient,
   CloudRunReservation,
   CloudRunStatusInput,

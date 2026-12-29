@@ -218,6 +218,7 @@ reso-cert entity-event --config providers.json --start-cloud-run
 reso-cert rcf --input ./rcf-files --provider-uoi <UOI> --provider-usi <USI> --recipient-uoi <UOI> --start-cloud-run
 reso-cert cloud status --in-progress
 reso-cert cloud watch --until-done --request <requestId> --request <requestId>
+reso-cert cloud files <requestId> <recipient> --all
 ```
 
 - **Only entries that passed and can be certified are sent.** The others are listed with the reason. When entries
@@ -237,6 +238,11 @@ reso-cert cloud watch --until-done --request <requestId> --request <requestId>
   request has finished, `0` when all passed and `1` when any failed or errored. It needs `RESO_CLOUD_UPDATES_URL`, the
   address of RESO's live updates. The [User Guide](https://tools.reso.org/guides/reso-certification/#following-many-runs)
   walks through it.
+- **`reso-cert cloud files <requestId> <recipient>`** lists what a run stored for one recipient, whether it passed or
+  not: its reports, the server's metadata as XML, the RESO metadata report and any schema validation errors. The two
+  values are the ones `cloud status` shows in its request and recipient columns. `--get <file>` saves one file and
+  `--all` saves them all, to `./<requestId>/<recipient>` unless `--out` names another folder. A file already there is
+  never overwritten. The run's provider, its recipient and RESO staff may read its files.
 
 `rcf --start-cloud-run` does the same for RESO Common Format: the files the run read are packed into one zip, of at
 most 5 GB, uploaded and run in RESO's cloud. It needs `--provider-uoi`, `--provider-usi` and `--recipient-uoi`.

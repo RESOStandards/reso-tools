@@ -15,7 +15,12 @@
  * nothing here checks it again. A refusal comes back with the service's own reason.
  */
 
-import { openAsBlob } from 'node:fs';
+import { createWriteStream, openAsBlob } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import {
   cliAuthRejectedMessage,
   cliAuthRequiredMessage,
@@ -410,4 +415,154 @@ export const listCloudRunStatus = async (input: CloudRunStatusInput = {}): Promi
     throw serviceError('SERVICE_ERROR', `${what}: the service answered ${response.status} without a list of runs.`);
   }
   return { results: body.results, hasMore: body.hasMore === true };
+};
+
+// ── A run's stored files ──
+
+/** Which run, and which of its recipients: the two values the status route shows as `certificationRequestId` and `recipientConfigId`. */
+export interface CloudRunFilesInput extends CloudAuthInput {
+  readonly certificationRequestId: string;
+  readonly recipientConfigId: string;
+}
+
+/** One file a run stored. `label` is there for the files the job writes. */
+export interface CloudRunFile {
+  readonly fileName: string;
+  readonly bytes: number;
+  readonly lastModified?: string;
+  readonly label?: string;
+}
+
+/** What one run stored for one recipient, passed or not. */
+export interface CloudRunFiles {
+  readonly certificationRequestId: string;
+  readonly recipientConfigId: string;
+  readonly status?: string;
+  readonly files: ReadonlyArray<CloudRunFile>;
+}
+
+/** A short-lived link to one file. It carries no RESO credential, and none is sent with it. */
+export interface CloudRunFileLink {
+  readonly fileName: string;
+  readonly url: string;
+  readonly expiresInSeconds: number;
+}
+
+/** A file name the service may name: one path segment, never a parent reference. Anything else is never written to disk. */
+const SAFE_FILE_NAME = /^[A-Za-z0-9._-]{1,200}$/;
+export const isSafeFileName = (value: unknown): value is string =>
+  typeof value === 'string' && SAFE_FILE_NAME.test(value) && !value.includes('..');
+
+const runFilesUrl = (servicesUrl: string, input: CloudRunFilesInput): string =>
+  `${servicesUrl}${REQUESTS_ROUTE}/${encodeURIComponent(input.certificationRequestId)}/${encodeURIComponent(input.recipientConfigId)}/files`;
+
+/**
+ * A 404 from the files routes carries the service's reason ("No run with that request id and recipient is visible to
+ * this token."). It is shown as it is: the same answer covers a run that does not exist and one this token may not see.
+ */
+const filesFailure = async (response: Response, input: CloudAuthInput, what: string): Promise<Error> => {
+  if (response.status !== 404) return failure(response, input, what);
+  const message = messageOf(await response.json().catch(() => undefined));
+  return serviceError('SERVICE_ERROR', `${what}: ${message ?? `${response.status} ${response.statusText}`}`);
+};
+
+const runFileOf = (value: unknown): CloudRunFile | undefined => {
+  if (!isRecord(value) || !isSafeFileName(value.fileName) || typeof value.bytes !== 'number') return undefined;
+  return {
+    fileName: value.fileName,
+    bytes: value.bytes,
+    ...(nonEmpty(value.lastModified) ? { lastModified: value.lastModified } : {}),
+    ...(nonEmpty(value.label) ? { label: value.label } : {})
+  };
+};
+
+const runFilesOf = (body: unknown): CloudRunFiles | undefined => {
+  if (!isRecord(body) || !nonEmpty(body.certificationRequestId) || !nonEmpty(body.recipientConfigId) || !Array.isArray(body.files)) {
+    return undefined;
+  }
+  const files = body.files.map(runFileOf);
+  if (!files.every((file): file is CloudRunFile => file !== undefined)) return undefined;
+  return {
+    certificationRequestId: body.certificationRequestId,
+    recipientConfigId: body.recipientConfigId,
+    ...(nonEmpty(body.status) ? { status: body.status } : {}),
+    files
+  };
+};
+
+/**
+ * The files a run stored for one recipient: its reports, the server's metadata as XML and the RESO metadata report,
+ * whether the run passed or not. The run's provider, its recipient and RESO staff may read them.
+ */
+export const listCloudRunFiles = async (input: CloudRunFilesInput): Promise<CloudRunFiles> => {
+  const what = `Listing the files of ${input.certificationRequestId} for ${input.recipientConfigId}`;
+  const servicesUrl = resolveServicesUrl(CLOUD_RUNS_SERVICE);
+  const token = await resolveToken(input);
+  const response = await fetch(runFilesUrl(servicesUrl, input), { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw await filesFailure(response, input, what);
+  const files = runFilesOf(await response.json().catch(() => undefined));
+  if (files === undefined) throw serviceError('SERVICE_ERROR', `${what}: the service answered ${response.status} without a list of files.`);
+  return files;
+};
+
+/** A short-lived link to one of a run's files. Only a file the run's listing names is linked. */
+export const linkCloudRunFile = async (input: CloudRunFilesInput & { readonly fileName: string }): Promise<CloudRunFileLink> => {
+  const what = `Getting ${input.fileName} from ${input.certificationRequestId} for ${input.recipientConfigId}`;
+  if (!isSafeFileName(input.fileName)) throw serviceError('SERVICE_ERROR', `${what} was refused: that is not a file name.`);
+  const servicesUrl = resolveServicesUrl(CLOUD_RUNS_SERVICE);
+  const token = await resolveToken(input);
+  const response = await fetch(`${runFilesUrl(servicesUrl, input)}/${encodeURIComponent(input.fileName)}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!response.ok) throw await filesFailure(response, input, what);
+  const body: unknown = await response.json().catch(() => undefined);
+  if (!isRecord(body) || body.fileName !== input.fileName || !nonEmpty(body.url) || typeof body.expiresInSeconds !== 'number') {
+    throw serviceError('SERVICE_ERROR', `${what}: the service answered ${response.status} without a link to that file.`);
+  }
+  return { fileName: body.fileName, url: body.url, expiresInSeconds: body.expiresInSeconds };
+};
+
+/**
+ * Fetch a file from its link. The link authorizes itself, so no RESO credential is sent. It is fetched only over https
+ * (or loopback, which never leaves the machine), and a redirect is refused rather than followed.
+ */
+export const fetchCloudRunFile = async (link: CloudRunFileLink): Promise<Response> => {
+  const what = `Downloading ${link.fileName}`;
+  if (!URL.canParse(link.url)) throw serviceError('SERVICE_ERROR', `${what} was refused: the service gave no usable address.`);
+  const url = new URL(link.url);
+  if (!(url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname)))) {
+    throw serviceError('SERVICE_ERROR', `${what} was refused: the address ${url.protocol}//${url.host} is not https.`);
+  }
+  const response = await fetch(link.url, { method: 'GET', redirect: 'manual' });
+  if (isRedirect(response.status)) {
+    throw serviceError(
+      'SERVICE_ERROR',
+      `${what} was refused: the address answered ${response.status}, a redirect, which is never followed.`
+    );
+  }
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    const reason = [xmlText(text, 'Code'), xmlText(text, 'Message')].filter(Boolean).join(': ');
+    throw serviceError('SERVICE_ERROR', `${what} failed: ${response.status} ${response.statusText}${reason ? ` – ${reason}` : ''}`);
+  }
+  return response;
+};
+
+/**
+ * Save a file from its link to `path`, streamed, so its size is never held in memory. A file already at `path` is
+ * never overwritten: the save is refused and the file left as it was.
+ */
+export const saveCloudRunFile = async (link: CloudRunFileLink, path: string): Promise<void> => {
+  const response = await fetchCloudRunFile(link);
+  if (response.body === null) throw serviceError('SERVICE_ERROR', `Downloading ${link.fileName} failed: the answer had no body.`);
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await pipeline(Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>), createWriteStream(path, { flags: 'wx' }));
+  } catch (error) {
+    if ((error as { code?: string }).code === 'EEXIST') {
+      throw serviceError('SERVICE_ERROR', `${path} is already there and was left as it was. Choose another folder with --out.`);
+    }
+    throw error;
+  }
 };

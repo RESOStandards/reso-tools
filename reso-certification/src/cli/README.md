@@ -94,6 +94,7 @@ different thing from the RESO service credentials above.
 | [`variations-review-status`](#variations-review-status) | Where each variations submission stands (read-only) |
 | [`cloud status`](#cloud-status) | Your cloud runs and where each stands (read-only) |
 | [`cloud watch`](#cloud-watch) | Follow your cloud runs live, and wait on many with `--until-done` (read-only) |
+| [`cloud files`](#cloud-files) | What a cloud run stored for one recipient, passed or not, and saving it (read-only on RESO's side) |
 | [`restore`](#restore) | Restore to a Cert API: a run's stored results, published as the run would have, or a certification server backup (admin) |
 | [`archive-report`](#archive-report) | Archive a certification report, with the site's warning first, and only with `--confirm` |
 | [`ask`](#ask) | Ask RESO's Assistant a question, as yourself (beta) |
@@ -906,6 +907,30 @@ reso-cert cloud watch --endorsement data-dictionary --json
 
 It needs `RESO_CLOUD_UPDATES_URL` besides what `cloud status` needs, and checks for all of it before connecting. It
 signs in the same way, minting a fresh token each time it connects.
+
+### `cloud files`
+What a cloud run stored for one recipient, whether it passed or not: its reports, the server's metadata as XML, the
+RESO metadata report and any schema validation errors. A run that failed publishes no report, so this is where its
+detail is. The two values are the ones `cloud status` shows in its request and recipient columns.
+
+```bash
+reso-cert cloud files qa-T00000000-1700000000001 M00000123-50000
+reso-cert cloud files qa-T00000000-1700000000001 M00000123-50000 --get metadata.xml --get report-detailed.json
+reso-cert cloud files qa-T00000000-1700000000001 M00000123-50000 --all --out ./failed-run
+```
+
+- **Without `--get` or `--all`** it lists the files: name, size, when it was stored and what it is.
+- **`--get <file>`** (repeat for more) saves those files and **`--all`** saves every one, into
+  `./<request>/<recipient>` unless `--out <dir>` names another folder. A file already there is never overwritten:
+  that file is skipped with the reason and the rest are saved. It exits `1` when a file was skipped or a name was not
+  stored by the run.
+- **Who may read them:** the run's provider, its recipient and RESO staff. For anyone else, and for a run that does
+  not exist, the answer is the same: no run with that request id and recipient is visible.
+- **Each file is fetched from a link that lasts five minutes** and carries no RESO credential, so none is sent with
+  it.
+
+`--get <file>` · `--all` · `--out <dir>` · `--json` (the listing exactly as the service returned it). It signs in the
+same way as `cloud status`.
 
 ## Config-file mode
 
