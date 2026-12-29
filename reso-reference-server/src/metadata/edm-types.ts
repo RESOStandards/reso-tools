@@ -8,18 +8,6 @@
 
 import type { ResoField } from './types.js';
 
-/** Edm integer types, with the range the OData ABNF gives each. */
-const INTEGER_RANGES: Readonly<Record<string, readonly [bigint, bigint]>> = {
-  'Edm.Byte': [0n, 255n],
-  'Edm.SByte': [-128n, 127n],
-  'Edm.Int16': [-32768n, 32767n],
-  'Edm.Int32': [-2147483648n, 2147483647n],
-  'Edm.Int64': [-9223372036854775808n, 9223372036854775807n]
-};
-
-/** Edm types written as a number with a fraction or an exponent. */
-const FRACTIONAL_TYPES: ReadonlySet<string> = new Set(['Edm.Decimal', 'Edm.Double', 'Edm.Single']);
-
 export const INT64_MIN = -9223372036854775808n;
 export const INT64_MAX = 9223372036854775807n;
 
@@ -34,14 +22,8 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 export const servedEdmType = (field: ResoField): string =>
   (field.type === 'Edm.Decimal' || field.type === 'Edm.Double') && (field.scale ?? 0) === 0 ? 'Edm.Int64' : field.type;
 
-/** Whether a served type is an Edm integer type. */
-export const isIntegerType = (type: string): boolean => type in INTEGER_RANGES;
-
-/** Whether a served type is numeric: its literals are never quoted. */
-export const isNumericType = (type: string): boolean => isIntegerType(type) || FRACTIONAL_TYPES.has(type);
-
-/** The range of an Edm integer type, or undefined for any other type. */
-export const integerRange = (type: string): readonly [bigint, bigint] | undefined => INTEGER_RANGES[type];
+// Which Edm types are integers or numbers, and each integer type's range, are the expression parser's literal rules.
+export { integerRange, isIntegerType, isNumericType } from '@reso-standards/odata-expression-parser';
 
 /** An exact integer as the server carries it: a number while that is exact, a bigint beyond it. */
 export const narrowInteger = (value: bigint): number | bigint => (value >= MIN_SAFE && value <= MAX_SAFE ? Number(value) : value);

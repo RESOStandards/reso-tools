@@ -111,9 +111,28 @@ that answered anything other than 200 as every record being gone.
   range are sampled, sent and compared as before.
 - **A key value that is not a valid literal of its type** is still written as the metadata declares the key, and the
   check that sent it says so.
-- **reso-client** adds `formatKeyLiteral`, `keyLiteralText`, `keyListText`, `formatKeyPredicate`, `isValidKeyLiteral`,
-  `parseKeyFromUrl` and `parseJsonExact`. `.key()` and `.compoundKey()` take the key's Edm type as an optional
-  argument, and the CRUD helpers take it as `keyType`. With no type a key is written in quotes, as before.
+- **One set of rules for keys, shared by the client and the reference server.** The literal rules live in
+  odata-expression-parser 0.3.0 (`formatLiteral`, `encodeLiteral`, `parseLiteral`, `parseKeyPredicate` and the rest),
+  so a key the client writes is one the server reads. They follow OData URL Conventions 2.1 and 2.2 and the ABNF: a
+  string key has any single quote doubled and any `/`, `#` or `?` percent-encoded, a duration is written with its
+  `duration` prefix and an enumeration value with its type name, the forms both OData 4.0 and 4.01 read.
+- **reso-metadata-utils 0.1.5** adds `resourceKey`, which reads a resource's key properties and their types from
+  `$metadata`, following an entity set to its type and a type to its base types.
+- **reso-client 0.3.0 decides how to write a key when it sends the request.** `readEntity`, `updateEntity`,
+  `replaceEntity` and `deleteEntity` read the key's type from the server's `$metadata`, once per client, and write the
+  key by it. When `$metadata` cannot be read, has no key for the resource, gives it a compound key or gives the key a
+  type no literal can be written for, the call is refused with a `KeyTypeError` and its request is not sent. A
+  `keyType` the caller passes is used as given. `resolveKeyType` and `isKeyTypeError` are exported, along with
+  `formatKeyLiteral`, `keyLiteralText`, `keyListText`, `formatKeyPredicate`, `isValidKeyLiteral`, `parseKeyFromUrl`
+  and `parseJsonExact`. `.key()` and `.compoundKey()` take the key's Edm type as an optional argument; with none, the
+  key is written as an Edm.String, so a single quote inside it is now doubled.
+- **The MCP server's update and delete tools** leave the key's type to reso-client, so they refuse a write whose key
+  type `$metadata` does not settle instead of sending the key in quotes.
+- **Web API Core's Lookup query** doubles a single quote in a lookup name.
+- **The reference server** reads keys with the same rules. A duration key is read only in quotes, with or without its
+  prefix; an enumeration key may carry its type name; a binary key needs its `binary` prefix. A write to EntityEvent,
+  or to Lookup in `string` enum mode, is answered 405 Method Not Allowed with an `Allow: GET` header and an OData
+  error, where it was 404. A deployment with `READ_ONLY=true` still has no write routes, and answers 404 as before.
 - **The EntityEvent report's `sequenceRange`** gives a sequence above 2^53 as its digits in a string, since JSON
   numbers at that size are rounded by most readers. Smaller sequences are numbers, as before.
 - **The EntityEvent mock server** follows the same rule: `EntityEventSequence` is `Edm.Int64`, a quoted value for it

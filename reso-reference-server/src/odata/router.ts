@@ -1,8 +1,25 @@
-import { Router } from 'express';
+import { type RequestHandler, Router } from 'express';
 import type { DataAccessLayer, NavigationPropertyBinding, ResourceContext } from '../db/data-access.js';
 import { getFieldsForResource, getKeyFieldForResource } from '../metadata/loader.js';
 import type { ResoMetadata } from '../metadata/types.js';
+import { buildODataError } from './errors.js';
 import { collectionHandler, createHandler, deleteHandler, navigationPropertyHandler, readHandler, updateHandler } from './handlers.js';
+
+const HTTP_METHOD_NOT_ALLOWED = 405;
+
+/**
+ * The answer to a write to a read-only resource: 405 Method Not Allowed, with the `Allow` header HTTP requires on a 405
+ * (RFC 9110, Section 15.5.6) and an OData error body.
+ */
+const readOnlyHandler =
+  (resource: string): RequestHandler =>
+  (req, res) => {
+    const message = `${resource} is read-only on this server: ${req.method} is not allowed.`;
+    res
+      .status(HTTP_METHOD_NOT_ALLOWED)
+      .set('Allow', 'GET')
+      .json(buildODataError('40500', message, [{ target: resource, message }]));
+  };
 
 /**
  * Build navigation property bindings for a resource from isExpansion metadata.
@@ -91,7 +108,9 @@ export const createODataRouter = (
   dal: DataAccessLayer,
   baseUrlOverride: string | undefined,
   targetResources: ReadonlyArray<string>,
-  readOnlyResources: ReadonlySet<string> = new Set()
+  readOnlyResources: ReadonlySet<string> = new Set(),
+  /** Read-only resources whose writes are answered 405. A read-only resource not in this set has no write routes. */
+  methodNotAllowedResources: ReadonlySet<string> = new Set()
 ): Router => {
   const router = Router();
 
@@ -137,10 +156,21 @@ export const createODataRouter = (
     // Collection route must be registered first (exact match)
     const isReadOnly = readOnlyResources.has(resource);
     router.get(`/${resource}`, collectionHandler(ctx));
-    if (!isReadOnly) router.post(`/${resource}`, createHandler(ctx));
     router.get(keyPattern, readHandler(ctx));
-    if (!isReadOnly) router.patch(keyPattern, updateHandler(ctx));
-    if (!isReadOnly) router.delete(keyPattern, deleteHandler(ctx));
+    if (isReadOnly) {
+      // A write to a resource that is read-only by its nature is a 405 that says so, not a 404 that reads as a
+      // missing resource.
+      if (methodNotAllowedResources.has(resource)) {
+        router.post(`/${resource}`, readOnlyHandler(resource));
+        router.put(keyPattern, readOnlyHandler(resource));
+        router.patch(keyPattern, readOnlyHandler(resource));
+        router.delete(keyPattern, readOnlyHandler(resource));
+      }
+    } else {
+      router.post(`/${resource}`, createHandler(ctx));
+      router.patch(keyPattern, updateHandler(ctx));
+      router.delete(keyPattern, deleteHandler(ctx));
+    }
 
     // OData navigation-property-path: /{Resource}('key')/{NavProp} — GET the related entity(ies) via the same
     // $expand resolution (Web API Core 2.1.0 §2.5.10.2). One route per binding; the pattern is anchored so it

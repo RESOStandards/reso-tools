@@ -1,6 +1,6 @@
 {
   "name": "@reso-standards/reso-client",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/RESOStandards/reso-tools.git",
@@ -37,8 +37,8 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@reso-standards/odata-expression-parser": "^0.1.0",
-    "@reso-standards/reso-metadata-utils": "^0.1.0"
+    "@reso-standards/odata-expression-parser": "^0.3.0",
+    "@reso-standards/reso-metadata-utils": "^0.1.5"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

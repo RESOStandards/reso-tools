@@ -3,6 +3,7 @@
  * normalized response handling, and automatic token refresh with 401 retry.
  */
 
+import { fetchSchema } from '../crud/key-type.js';
 import type { ClientConfig, ODataClient, ODataResponse } from '../types.js';
 import { SDK_VERSION } from '../version.js';
 import { createTokenProvider } from './auth.js';
@@ -10,6 +11,22 @@ import { resilientSend } from './resilience/resilient-send.js';
 import { createResilienceSession } from './resilience/session.js';
 
 const HTTP_UNAUTHORIZED = 401;
+
+/**
+ * A function that runs `load` once and gives every caller the same promise. A load that fails is
+ * forgotten, so the next call runs it again rather than repeating the failure for the client's life.
+ */
+const loadOnce = <T>(load: () => Promise<T>): (() => Promise<T>) => {
+  const held = new Map<'value', Promise<T>>();
+  return () => {
+    const existing = held.get('value');
+    if (existing !== undefined) return existing;
+    const pending = load();
+    held.set('value', pending);
+    pending.catch(() => held.delete('value'));
+    return pending;
+  };
+};
 
 /**
  * Derives the governor/breaker key from a request URL: `host|resource-path`.
@@ -147,8 +164,11 @@ export const createClient = async (config: ClientConfig): Promise<ODataClient> =
     return resilientSend(send, method, resilienceKey(url), session);
   };
 
+  const metadata = loadOnce(() => fetchSchema({ baseUrl: config.baseUrl, request }));
+
   return {
     baseUrl: config.baseUrl,
-    request
+    request,
+    metadata
   };
 };

@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "3.1170.0",
-    "@reso-standards/odata-expression-parser": "^0.2.0",
+    "@reso-standards/odata-expression-parser": "^0.3.0",
     "@reso-standards/reso-common": "^0.4.0",
     "@reso-standards/reso-validation": "^0.1.0",
     "better-sqlite3": "^13.0.0",

@@ -160,6 +160,35 @@ describe('the other primitive types follow the OData ABNF', () => {
     expect(read('org.reso.metadata.enums.Color', "'Red'")).toEqual(ok('Red'));
     expect(refused(read('org.reso.metadata.enums.Color', 'Red'))).toBe(true);
   });
+
+  // The literal rules the client writes with: OData 4.01 lets an enumeration value carry its type name and a duration
+  // its prefix, and a binary literal always carries its prefix.
+  it('an enumeration value may carry its own type name, and no other', () => {
+    expect(read('org.reso.metadata.enums.Color', "org.reso.metadata.enums.Color'Red'")).toEqual(ok('Red'));
+    expect(refused(read('org.reso.metadata.enums.Color', "org.reso.metadata.enums.Shape'Red'"))).toBe(true);
+  });
+
+  it('a duration is quoted, with or without its prefix, never bare', () => {
+    expect(read('Edm.Duration', "duration'P1D'")).toEqual(ok('P1D'));
+    expect(read('Edm.Duration', "'P1D'")).toEqual(ok('P1D'));
+    expect(refused(read('Edm.Duration', 'P1D'))).toBe(true);
+  });
+
+  it('a binary key carries its prefix', () => {
+    expect(read('Edm.Binary', "binary'AQID'")).toEqual(ok('AQID'));
+    expect(refused(read('Edm.Binary', "'AQID'"))).toBe(true);
+  });
+
+  it('a key property typed with a name from the object prototype is read as a quoted literal', () => {
+    expect(read('toString', "'abc'")).toEqual(ok('abc'));
+    expect(refused(read('toString', '123'))).toBe(true);
+  });
+
+  it('is written the way it is read', () => {
+    expect(formatKeyLiteral('P1D', 'Edm.Duration')).toBe("duration'P1D'");
+    expect(formatKeyLiteral('Red', 'org.reso.metadata.enums.Color')).toBe("org.reso.metadata.enums.Color'Red'");
+    expect(formatKeyLiteral("O'Brien", 'Edm.String')).toBe("'O''Brien'");
+  });
 });
 
 describe('the key predicate', () => {

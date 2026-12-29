@@ -86,6 +86,8 @@ export { updateEntity } from './crud/update.js';
 export { replaceEntity } from './crud/replace.js';
 export { deleteEntity } from './crud/delete.js';
 export type { DeleteOptions } from './crud/delete.js';
+export { resolveKeyType, isKeyTypeError } from './crud/key-type.js';
+export type { KeyTypeError, KeyTypeProblem } from './crud/key-type.js';
 export { queryEntities } from './crud/query.js';
 
 // Response parsing

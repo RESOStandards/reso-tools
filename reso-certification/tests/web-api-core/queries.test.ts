@@ -196,6 +196,12 @@ describe('buildScenarioQuery', () => {
     expect(decoded).toBe("http://localhost:8080/Lookup?$filter=LookupName eq 'StandardStatus'");
     expect(decoded).not.toContain('$select');
   });
+
+  // OData URL Conventions 2.2: a single quote inside a string literal is doubled.
+  it('buildLookupUrl doubles a single quote in the lookup name', () => {
+    const decoded = decodeURIComponent(buildLookupUrl('http://localhost:8080', "Owner's Choice"));
+    expect(decoded).toBe("http://localhost:8080/Lookup?$filter=LookupName eq 'Owner''s Choice'");
+  });
 });
 
 describe('buildScenarioQuery — OriginatingSystem (OSN/OSID) scoping', () => {

@@ -208,12 +208,27 @@ for (const { backend, url, available } of BACKENDS) {
     describe('the read-only EntityEvent Resource', () => {
       // The write routes of a read-only resource are not registered, so a write falls through to the application's
       // answer for an unknown route. That is 404 whichever way the key is written, before and after this change.
-      it('refuses writes', async () => {
-        expect((await send('PATCH', `/EntityEvent(${sequence(0)})`, '{"ResourceName":"x"}')).status).toBe(404);
-        expect((await send('PATCH', `/EntityEvent('${sequence(0)}')`, '{"ResourceName":"x"}')).status).toBe(404);
-        expect((await server.request('DELETE', `/EntityEvent(${sequence(0)})`)).status).toBe(404);
-        expect((await send('POST', '/EntityEvent', '{"ResourceName":"x"}')).status).toBe(404);
-        expect((await get(`/EntityEvent(${sequence(0)})`)).json.ResourceName).toBe('Gadget');
+      // A write to a read-only resource is 405 Method Not Allowed, with the Allow header and an OData error, whatever
+      // form the key is in: the method is refused before the key is read.
+      it('refuses writes: 405 with Allow and an OData error, and the event is unchanged', async () => {
+        const { '@odata.etag': _etagBefore, ...before } = (await get(`/EntityEvent(${sequence(0)})`)).json;
+        const writes: ReadonlyArray<readonly [string, string, string | undefined]> = [
+          ['POST', '/EntityEvent', '{"ResourceName":"x"}'],
+          ['PUT', `/EntityEvent(${sequence(0)})`, '{"ResourceName":"x"}'],
+          ['PATCH', `/EntityEvent(${sequence(0)})`, '{"ResourceName":"x"}'],
+          ['PATCH', `/EntityEvent('${sequence(0)}')`, '{"ResourceName":"x"}'],
+          ['DELETE', `/EntityEvent(${sequence(0)})`, undefined]
+        ];
+        for (const [method, path, body] of writes) {
+          const answer = await server.request(method, path, body === undefined ? {} : { body });
+          const error = answer.json.error as { readonly code?: string; readonly message?: string } | undefined;
+          expect([method, path, answer.status, error?.code]).toEqual([method, path, 405, '40500']);
+          expect(error?.message).toContain(method);
+        }
+        expect((await fetch(`${server.base}/EntityEvent(${sequence(0)})`, { method: 'DELETE' })).headers.get('allow')).toBe('GET');
+        const { '@odata.etag': _etagAfter, ...after } = (await get(`/EntityEvent(${sequence(0)})`)).json;
+        expect(after).toEqual(before);
+        expect(after.ResourceName).toBe('Gadget');
       });
     });
 

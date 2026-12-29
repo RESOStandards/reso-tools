@@ -36,6 +36,10 @@ const resolveParam = (params: TestParams, paramName: string): string | number | 
 const resolveField = (params: TestParams, fieldParam: string): string | undefined =>
   (params as unknown as Record<string, string | undefined>)[fieldParam];
 
+/** OData string literal: wrap in single quotes, doubling any embedded single quote (OData 4.01). A member
+ *  value with an apostrophe (common in local MLS values) would otherwise emit malformed OData. */
+const odataString = (value: string | number): string => `'${String(value).replace(/'/g, "''")}'`;
+
 /** Format a value for an OData $filter expression. */
 const formatFilterValue = (value: string | number | undefined, dataType: string): string => {
   if (value === 'now()') return 'now()';
@@ -44,12 +48,8 @@ const formatFilterValue = (value: string | number | undefined, dataType: string)
   if (dataType === 'decimal') return String(value);
   if (dataType === 'date') return String(value);
   if (dataType === 'datetime') return String(value);
-  return `'${String(value)}'`;
+  return odataString(value);
 };
-
-/** OData string literal: wrap in single quotes, doubling any embedded single quote (OData 4.01). A member
- *  value with an apostrophe (common in local MLS values) would otherwise emit malformed OData. */
-const odataString = (value: string | number): string => `'${String(value).replace(/'/g, "''")}'`;
 
 /**
  * The record-derived value set for a scenario whose operator can be made GUARANTEED-MATCH by querying over ONE
@@ -240,7 +240,7 @@ const buildInOperatorUrl = (
 // nothing: select-all still returns SLV / LegacyODataValue WHEN the provider declares them (for the report-only
 // value classification), and can never 400 on their absence.
 export const buildLookupUrl = (serverUrl: string, lookupName: string): string =>
-  `${serverUrl}/Lookup?$filter=${encodeURIComponent(`LookupName eq '${lookupName}'`)}`;
+  `${serverUrl}/Lookup?$filter=${encodeURIComponent(`LookupName eq ${odataString(lookupName)}`)}`;
 
 const buildExpandUrl = (serverUrl: string, resource: string, params: TestParams, scenario: ExpandScenario): QuerySpec | undefined => {
   const expandField = resolveField(params, scenario.fieldParam);

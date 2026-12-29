@@ -85,9 +85,10 @@ describe('formatKeyLiteral: the other types follow their OData 4.01 literal', ()
     expect(formatKeyLiteral('false', 'Edm.Boolean')).toBe('false');
   });
 
-  it('writes Edm.Duration and an enumeration in single quotes', () => {
-    expect(formatKeyLiteral('P1DT12H', 'Edm.Duration')).toBe("'P1DT12H'");
-    expect(formatKeyLiteral('Active', 'org.reso.metadata.enums.StandardStatus')).toBe("'Active'");
+  // OData 4.0 requires the duration prefix and the enumeration's type name; 4.01 allows both, so both are written.
+  it('writes Edm.Duration and an enumeration in single quotes, with the prefix both OData versions read', () => {
+    expect(formatKeyLiteral('P1DT12H', 'Edm.Duration')).toBe("duration'P1DT12H'");
+    expect(formatKeyLiteral('Active', 'org.reso.metadata.enums.StandardStatus')).toBe("org.reso.metadata.enums.StandardStatus'Active'");
   });
 
   it('writes Edm.Binary with its prefix', () => {
@@ -95,15 +96,16 @@ describe('formatKeyLiteral: the other types follow their OData 4.01 literal', ()
   });
 });
 
-describe('formatKeyLiteral: with no type, the key is written as it was before types were passed', () => {
+describe('formatKeyLiteral: with no type, the key is written as an Edm.String', () => {
   it('quotes the value', () => {
     expect(formatKeyLiteral('ABC123')).toBe("'ABC123'");
     expect(formatKeyLiteral('123')).toBe("'123'");
   });
 
-  it('percent-encodes the value and does not double a quote', () => {
+  // URL Conventions 2.2: People('O%27Neil') is invalid; a single quote in a string literal is doubled.
+  it('percent-encodes the value and doubles a quote', () => {
     expect(formatKeyLiteral('key with spaces')).toBe("'key%20with%20spaces'");
-    expect(formatKeyLiteral("O'Brien")).toBe("'O'Brien'");
+    expect(formatKeyLiteral("O'Brien")).toBe("'O''Brien'");
   });
 });
 
@@ -131,7 +133,9 @@ describe('isValidKeyLiteral', () => {
     expect(isValidKeyLiteral('1.5', 'Edm.Decimal')).toBe(true);
     expect(isValidKeyLiteral('1e10', 'Edm.Double')).toBe(true);
     expect(isValidKeyLiteral('INF', 'Edm.Double')).toBe(true);
-    expect(isValidKeyLiteral('INF', 'Edm.Decimal')).toBe(false);
+    // OData 4.01 decimalValue includes nanInfinity.
+    expect(isValidKeyLiteral('INF', 'Edm.Decimal')).toBe(true);
+    expect(isValidKeyLiteral('1.5.5', 'Edm.Decimal')).toBe(false);
     expect(isValidKeyLiteral('one', 'Edm.Single')).toBe(false);
   });
 

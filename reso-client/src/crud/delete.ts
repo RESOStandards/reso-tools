@@ -5,12 +5,16 @@
 import type { ODataClient, ODataResponse } from '../types.js';
 import { buildUri } from '../uri/builder.js';
 import type { KeyValue } from '../uri/key.js';
+import { resolveKeyType } from './key-type.js';
 
 /** Options for delete operations. */
 export interface DeleteOptions {
   /** If-Match header for optimistic concurrency (ETag value). Use "*" to match any. */
   readonly ifMatch?: string;
-  /** The key property's Edm type in the server's `$metadata`. Decides how the key is written in the URL. */
+  /**
+   * The key property's Edm type. Without it the type is read from the server's `$metadata`, and
+   * the call is refused, without sending its request, if `$metadata` does not settle it.
+   */
   readonly keyType?: string;
 }
 
@@ -29,7 +33,8 @@ export const deleteEntity = async (
   key: KeyValue,
   options?: DeleteOptions
 ): Promise<ODataResponse> => {
-  const url = buildUri(client.baseUrl, resource).key(key, options?.keyType).build();
+  const keyType = await resolveKeyType(client, resource, options?.keyType);
+  const url = buildUri(client.baseUrl, resource).key(key, keyType).build();
   const headers: Record<string, string> = {};
 
   if (options?.ifMatch) {

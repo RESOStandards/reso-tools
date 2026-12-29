@@ -117,6 +117,9 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   const readOnlyResources: ReadonlySet<string> = config.readOnly
     ? new Set(activeResources)
     : new Set([...(config.enumMode === 'string' ? ['Lookup'] : []), ...(config.entityEvent ? ['EntityEvent'] : [])]);
+  // A write to a resource that is read-only by its nature (the Lookup Resource, EntityEvent) is answered 405. Under
+  // READ_ONLY a deployment has no write routes at all, and a write is answered 404 as it always was.
+  const methodNotAllowedResources: ReadonlySet<string> = config.readOnly ? new Set() : readOnlyResources;
 
   const resourceSpecs = activeResources
     .map(resource => ({
@@ -413,7 +416,14 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
   }
 
   // OData CRUD + collection routes (using DAL instead of direct pool access)
-  const odataRouter = createODataRouter(metadata, dal, config.baseUrlOverride, servedResources, readOnlyResources);
+  const odataRouter = createODataRouter(
+    metadata,
+    dal,
+    config.baseUrlOverride,
+    servedResources,
+    readOnlyResources,
+    methodNotAllowedResources
+  );
   app.use(odataRouter);
 
   // Everything below up to the health check is the development tooling, not the OData service: a production instance leaves it out.

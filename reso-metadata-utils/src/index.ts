@@ -21,6 +21,8 @@ export {
   extractTypeName
 } from './csdl/parser.js';
 export { decodeFlagsValue } from './csdl/enum-value.js';
+export { resourceKey } from './csdl/keys.js';
+export type { CsdlKeyProperty, CsdlResourceKey } from './csdl/keys.js';
 export { validateCsdl } from './csdl/validator.js';
 export type {
   CsdlSchema,

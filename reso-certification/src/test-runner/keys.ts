@@ -13,10 +13,15 @@ import type { EntityType, ODataResponse } from './types.js';
 /** Sixteen digits in a row: the shortest an integer above 2^53 can be. */
 const LONG_DIGIT_RUN = /\d{16}/;
 
-/** The Edm type of an entity type's key property, from the metadata. Undefined when it declares no key. */
+/**
+ * The Edm type of an entity type's key property, from the metadata. Undefined when it declares no key, or when the
+ * key's type is not an Edm primitive type (an enumeration or a type definition): such a key is written as a string,
+ * as it was before key types were read, rather than with a type name in front of its quotes.
+ */
 export const keyTypeOf = (entityType: EntityType | undefined): string | undefined => {
   const keyField = entityType?.keyProperties[0];
-  return keyField === undefined ? undefined : entityType?.properties.find(p => p.name === keyField)?.type;
+  const type = keyField === undefined ? undefined : entityType?.properties.find(p => p.name === keyField)?.type;
+  return type?.startsWith('Edm.') ? type : undefined;
 };
 
 /**

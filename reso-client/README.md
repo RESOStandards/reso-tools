@@ -194,7 +194,16 @@ buildUri(base, "OrderItem")
 // http://localhost:8080/OrderItem(OrderId=7,ItemId='I1')
 ```
 
-With no type the key is written in quotes. The same rule is available by itself: `formatKeyLiteral(value, edmType)` gives the percent-encoded literal, `keyLiteralText(value, edmType)` the literal for a `$filter` that is encoded as a whole, `keyListText(values, edmType)` a list for the `in` operator, and `isValidKeyLiteral(value, edmType)` says whether a value is a valid literal of the type. `parseKeyFromUrl(url)` reads the key from an entity URL a server wrote, quoted or bare. The CRUD helpers take the type as `keyType` in their options.
+With no type the builder writes the key as an Edm.String. The same rule is available by itself: `formatKeyLiteral(value, edmType)` gives the percent-encoded literal, `keyLiteralText(value, edmType)` the literal for a `$filter` that is encoded as a whole, `keyListText(values, edmType)` a list for the `in` operator, and `isValidKeyLiteral(value, edmType)` says whether a value is a valid literal of the type. `parseKeyFromUrl(url)` reads the key from an entity URL a server wrote, quoted or bare. The rules are the ones in `@reso-standards/odata-expression-parser`, which the reference server reads keys with.
+
+The entity helpers do not need the type. `readEntity`, `updateEntity`, `replaceEntity` and `deleteEntity` read it from the server's `$metadata`, which a client made by `createClient` fetches once and keeps:
+
+```typescript
+await readEntity(client, "EntityEvent", 16306586587758593n);
+// GET /$metadata (the first time), then GET /EntityEvent(16306586587758593)
+```
+
+When `$metadata` cannot be read, has no key for the resource, gives it a compound key or gives the key a type no literal can be written for, the helper throws a `KeyTypeError` (test with `isKeyTypeError`) and sends nothing more. Pass `keyType` in the options to write the key with a type you give instead. `resolveKeyType(client, resource)` gives the type the helpers would use.
 
 #### Integers above 2^53
 
