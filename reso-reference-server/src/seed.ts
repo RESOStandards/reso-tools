@@ -15,7 +15,8 @@ export const loadSeedData = async (): Promise<SeedResult> => {
   // createApp initializes the schema, DAL, and Lookup seeding for the configured backend.
   const { dal, cleanup } = await createApp({ config });
   try {
-    const result = await applySeedData(dal, metadata);
+    // createApp serves the Lookup Resource in enum mode `string` only.
+    const result = await applySeedData(dal, metadata, { lookupResource: config.enumMode === 'string' });
     console.log(result.skipped ? 'Seed skipped: database already contains data.' : `Seed complete: ${result.loaded} records loaded.`);
     return result;
   } finally {
