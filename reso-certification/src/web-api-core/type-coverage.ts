@@ -1,19 +1,16 @@
 /**
- * Full type coverage: every data type the Core tests exercise, met on some field of some resource tested (Josh,
- * 2026-11-03: "The server doesn't have to provide every type on the same resource, just that each one has to be met on
- * some field on some resource").
+ * Full type coverage: every data type the Core tests exercise, met on some field of some resource tested. The server
+ * does not have to provide every type on the same resource; each type has to be met on some field of some resource.
  *
- * All data types are required for Web API Core when the server has them, whether in standard or local fields (Josh,
- * 2026-11-12). A type the server declares on a resource tested (declared-types.ts) must be met and its required tests
- * must pass. The run tries to meet it by scanning; when it cannot, the server has to name the field to use, and the
- * reason suggests the most populated ones ("we will try and autoscan and pass, if we can't and they have that type we
- * couldn't pass on, they need to provide that info"). A type no resource tested declares is skipped: "if they don't
- * have the type at all it can be skipped", "but we must never have seen them".
+ * All data types are required for Web API Core when the server has them, whether in standard or local fields. A type
+ * the server declares on a resource tested (declared-types.ts) must be met and its required tests must pass. The run
+ * tries to meet it by scanning; when it cannot, the server has to name the field to use, and the reason suggests the
+ * most populated ones. A type no resource tested declares is skipped, and only when it was never seen.
  *
- * Full type coverage is always required, and it is the only rule (Josh, 2026-11-15: "it should always be required in
- * Cert"; "If they lack the required types (which are measured by looking across all resources, not all types on one
- * resource) then a provider can pass without achieving total coverage across all types"). So full coverage is met when
- * every type the server has is met and its required tests pass; a type it has nowhere is not part of it. The strict mode
+ * Full type coverage is always required in certification, and it is the only rule. The types a server has are measured
+ * across all its resources, not all on one resource, and a server that lacks a type can pass without it. So full
+ * coverage is met when every type the server has is met and its required tests pass; a type it has nowhere is not
+ * part of it. The strict mode
  * `--full-coverage` once failed any missing type, the server's or not, which the rule does not require; it is gone, and
  * the flag is accepted and changes nothing. Naming one resource, as Core 2.0.0 testing did, does not narrow the types
  * required: those on resources the run does not test still count (resource-coverage.ts says so before testing starts).
@@ -80,7 +77,8 @@ type ReportWithScenarios = {
 
 /**
  * A resource the server declares that the run did not sample (left out, not named, or not tested), with the types its
- * metadata declares. Its types count as seen ("we must never have seen them"); with no sample, it can only be named.
+ * metadata declares. Its types count as seen, since a type is skipped only when it was never seen; with no sample, it
+ * can only be named.
  */
 export interface UnsampledResource {
   readonly resource: string;
@@ -88,8 +86,8 @@ export interface UnsampledResource {
 }
 
 /**
- * The required tests of each met type that never passed (Josh, 2026-11-12: "if they have that type in at least one
- * field, it's a fail if they don't pass on it"; "that pass can be in a standard or local field, it must pass"). A test
+ * The required tests of each met type that never passed. A server that has a type in at least one field fails unless it
+ * passes on it, and the pass can be in a standard or a local field. A test
  * that ran somewhere either passed or failed, and a failure already fails the run. A test skipped everywhere is excused
  * only when every skip says why it does not count (`skipKind`: it does not apply to this server, the deadline stopped
  * it, or an earlier failure already fails the run); any other skip did not pass. A test no resource ran at all was not
@@ -171,11 +169,11 @@ export const typeCoverageOf = (
  */
 export const coverageFails = (verdict: TypeCoverageVerdict, recordsTested: boolean): boolean => recordsTested && !verdict.fullCoverage;
 
-/** What a failure says first (Josh, 2026-11-12: "We can tell people that all types are required for Core if the server
- *  has them, whether in standard or local fields", "as the reason for the failure"). */
+/** What a failure says first, as its reason: all data types are required for Web API Core when the server has them,
+ *  whether in standard or local fields. */
 export const TYPES_REQUIRED = 'All data types are required for Web API Core when the server has them, whether in standard or local fields';
 
-/** How many fields a reason suggests per type ("a list of top N fields based on population"); the report holds all. */
+/** How many fields a reason suggests per type, the most populated first; the report holds all. */
 export const FIELDS_SUGGESTED = 5;
 
 const suggestion = ({ field, populated, sampled }: SuggestedField): string =>

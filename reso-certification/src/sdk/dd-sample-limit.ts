@@ -3,8 +3,8 @@
  *
  * RESO samples up to 100,000 records per resource, the same "up to" RESO Common Format asks for. A server with fewer
  * records gives all it has. Providers asked to go higher for a more accurate sample, so a limit at or above the
- * default certifies; one below it measures less than certification samples and is for local testing (Josh,
- * 2026-11-09: "we let them go higher, just not lower unless they don't have records").
+ * default certifies; one below it measures less than certification samples and is for local testing:
+ * a provider may go higher, never lower, unless the server has fewer records.
  *
  * The verdict, the refusal before a cloud run and the refusal of the `--limit` flag all ask `isDDLimitBelowDefault`,
  * so the rule is decided in one place.

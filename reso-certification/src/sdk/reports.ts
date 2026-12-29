@@ -355,7 +355,7 @@ export const createDetailedReportGenerator = (
     // the key means an override was GIVEN, never that one took effect; `applied` is what answers that.
     const fieldOverrides = ctx.fieldOverrides as { readonly requested: ReadonlyArray<string> } | undefined;
     // Web API Core: whether full type coverage was achieved, which is always required: every type the server has met and
-    // its required tests passed; a type it has nowhere is not required (Josh, 2026-11-15). Here and not in `report.json`,
+    // its required tests passed; a type it has nowhere is not required. Here and not in `report.json`,
     // whose key set the Cert API pins.
     const coverageMatrix = ctx.coverageMatrix as
       | {

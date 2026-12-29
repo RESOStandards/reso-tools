@@ -4,8 +4,8 @@
  * Planning and formatting live here so they can be tested without a network, as
  * `variations-review-command.ts` does; the Commander wiring in `index.ts` makes the one request.
  *
- * ONE REQUEST. Josh, 2026-10-04: "client passes the variations report and comments and the backend
- * should do everything from there", and it "should make the same output as if a user is on the UI".
+ * ONE REQUEST. The client passes the variations report and its comments, and the backend does
+ * everything from there, with the same output as a user on the review UI.
  * Marking an item is a field on its change, not a separate call, so the command marks the report and
  * pushes it once. The backend builds the flat `changes` array, derives `requestedAction` from the
  * flags, derives `editorInfo` from the auth context, writes the pool rows and notifies.

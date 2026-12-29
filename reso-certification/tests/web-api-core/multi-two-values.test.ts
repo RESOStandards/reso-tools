@@ -7,9 +7,8 @@ import { scenariosForVersion } from '../../src/web-api-core/scenarios.js';
 import { runEnumFamilyScenario } from '../../src/web-api-core/test-runner.js';
 
 /**
- * A multi-valued test is filled in with both values, or it moves to the next field (Josh, 2026-11-03: "we need to
- * always try and fill in both multi values on the multi tests, otherwise go to the next field"). The case is FBS's
- * Core 2.1.0 run for Heart of Missouri: RentIncludes held only `None`, while InteriorFeatures held two values.
+ * A multi-valued test is filled in with both values, or it moves to the next field. The case is a Core 2.1.0 run in
+ * which RentIncludes held only `None`, while InteriorFeatures held two values.
  */
 
 const oneValue: EnumCandidate = {

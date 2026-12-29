@@ -13,8 +13,7 @@ import type { StandardMap } from '../../src/web-api-core/standard-map.js';
  * keyless Member, Office, Media, OpenHouse or Showing EntityType, every scenario would have projected
  * `$select=ListingKey` and 400, blaming the server for the sampler's invention.
  *
- * Josh, 2026-10-01: "we should just get their key and fail if their resource doesn't have a key definition,
- * standard or local, if we try and do anything that requires a key."
+ * Anything that needs a key fails when the resource, standard or local, has no key definition.
  */
 
 const standardMap: StandardMap = {

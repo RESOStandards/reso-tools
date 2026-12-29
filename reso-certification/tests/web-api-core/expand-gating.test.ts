@@ -155,7 +155,7 @@ describe('runExpandNavScenarios — a declared collection nav is GATING', () => 
   });
 
   it('a declared nav that 500s → SKIP, report the status, move on (a crash returns no data to test)', async () => {
-    // Josh: a 500 returns no data to test → skip (the "outright fail" is reserved for a testable 2xx response).
+    // A 500 returns no data to test → skip (the "outright fail" is reserved for a testable 2xx response).
     const validator = await createExpandSchemaValidator({ metadataReport: report, version: '2.0' });
     const req = requesterFor({ Media: status(500) });
     const results = await runExpandNavScenarios(

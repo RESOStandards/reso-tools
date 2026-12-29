@@ -296,7 +296,7 @@ const addCustomValidationForEnum = ajv => {
             // as the current one does — on a 2.1 run it told a vendor they would fail the version they were
             // being tested on. It carried real weight: in one run it accounted for all 2,259,945 warnings.
             //
-            // Dropped rather than reworded (Josh, 2026-10-16): the deprecation it forward-references is not
+            // Dropped rather than reworded: the deprecation it forward-references is not
             // arriving in any minor version, so there is no release in which the prediction becomes true.
             // The route to getting these values advertised is the Schools and Geographies work, which gives
             // them somewhere to be advertised — not a threatened future failure. A warning nobody can act

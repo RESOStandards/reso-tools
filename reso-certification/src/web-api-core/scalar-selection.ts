@@ -73,7 +73,7 @@ export const collectFieldValues = (
 
 /**
  * Rank the testable fields of one scalar type for a resource: **filter to the standard elements, then rank on
- * usage from there** (Josh, 2026-10-01).
+ * usage from there**.
  *
  * Two ranks, standard before local — the standard elements are the set a type is certified from, and a local
  * field is reached only after every standard one has been tried. Usage is the ranking key INSIDE a rank: the

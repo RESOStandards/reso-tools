@@ -1,9 +1,8 @@
 /**
  * Planning the push: what will be marked, and when nothing is sent.
  *
- * One request, by design. Josh, 2026-10-04: "client passes the variations report and comments and
- * the backend should do everything from there", and it "should make the same output as if a user is
- * on the UI". The plan therefore produces one artifact -- the marked report -- rather than a payload
+ * One request, by design: the client passes the variations report and its comments, and the backend
+ * does everything from there, with the same output as a user on the review UI. The plan therefore produces one artifact -- the marked report -- rather than a payload
  * per route.
  */
 

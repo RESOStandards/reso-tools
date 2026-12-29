@@ -6,7 +6,7 @@ import { seedStore } from '../src/add-edit/mock/handlers.js';
 import { startMockServer, stopMockServer } from '../src/add-edit/mock/server.js';
 import { runAllScenarios } from '../src/add-edit/test-runner.js';
 
-/** Every action in both formats, chosen: a run tests nothing it is not told to (Josh, 2026-11-03). */
+/** Every action in both formats, chosen: a run tests nothing it is not told to. */
 const ALL_EIGHT = {
   actions: ['create', 'update', 'delete'],
   formats: { create: ['representation', 'minimal'], update: ['representation', 'minimal'] }

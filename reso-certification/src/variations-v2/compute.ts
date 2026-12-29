@@ -188,8 +188,8 @@ const emitSuggestionsUnlessSatisfied = (
 };
 
 /**
- * `strategy` records WHERE A MAPPING CAME FROM, and it never changes once set (Josh, 2026-10-03: "strategy is
- * what the tool used to check their results, and it never changes"). So a strategy the producer already
+ * `strategy` records WHERE A MAPPING CAME FROM: what the tool used to check a provider's results. It never changes
+ * once set. So a strategy the producer already
  * recorded WINS, and the flag-derived classification is only a fallback for a suggestion that carries none.
  *
  * This is written out rather than left to object-literal ordering. The emitters below spread `...rest` after

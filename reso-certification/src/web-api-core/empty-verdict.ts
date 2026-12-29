@@ -31,8 +31,8 @@ export type EmptyVerdict = 'fail' | 'pass' | 'skip';
  * What the sampled data says about the field a `lt/le now()` scenario actually queried. A plain boolean cannot
  * express this: "no past value" and "no value at all" are different answers that must not share a branch, and an
  * `Array.some` over no values returns false for both. Conflating them would certify a field we never compared
- * anything on (Josh, 2026-10-01: "a set with null everything across the board that checks logically still
- * shouldn't be issued a cert, we didn't actually compare anything").
+ * anything on: a set that is null across the board compared nothing, so however logically it checks, it is not
+ * certified.
  *
  *  - `has-past`   — at least one sampled value is at or before now, so `lt/le now()` MUST return it.
  *  - `all-future` — at least one parseable value, every one of them strictly after now, so returning nothing is

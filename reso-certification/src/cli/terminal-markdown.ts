@@ -1,6 +1,6 @@
 /**
- * The Assistant's Markdown as a terminal shows it (Josh, 2026-12-06: "I wonder if we can't render the markdown as
- * something more CLI friendly?"). It covers what the Assistant writes: headings, paragraphs, bullet and numbered
+ * The Assistant's Markdown drawn for a terminal rather than printed as source. It covers what the Assistant writes:
+ * headings, paragraphs, bullet and numbered
  * lists, block quotes, fenced code, rules, tables, bold, italics, inline code and links. Anything else passes through
  * as written, so nothing in an answer is lost.
  *

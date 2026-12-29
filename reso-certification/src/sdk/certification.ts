@@ -70,7 +70,7 @@ export const NO_RECORDS_TESTED =
 export const RECORDS_NOT_REPORTED = 'The run did not report testing any records, so this system could not be certified.';
 
 /**
- * At least one record was tested (Josh, 2026-11-04: "no Cert should work with 0 records across the board").
+ * At least one record was tested: no certification passes with zero records.
  *
  * Every endorsement composes this into its own rule. A run that tested nothing checked nothing, however clean its steps
  * look: a Data Dictionary run that received no records passed every step before this existed. No step reporting a

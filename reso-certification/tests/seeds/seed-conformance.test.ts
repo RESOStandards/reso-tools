@@ -5,7 +5,7 @@ import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Known-good / known-bad seed datasets (Josh, 2026-09-17): the reference server's committed seed must pass the
+ * Known-good / known-bad seed datasets: the reference server's committed seed must pass the
  * DD schema rules the server certifies against, and the dataset that FAILED them is kept as a fixture so the
  * rule that caught it — and the repair — stay regression-guarded.
  *

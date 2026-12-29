@@ -2,12 +2,11 @@
  * The quick scan for full type coverage across resources, run on the metadata before any record is sampled.
  *
  * Full type coverage is always required, and the types a server has are read across every resource it declares,
- * whichever resources a run tests (Josh, 2026-11-15: "full coverage checking beyond the current resource (just like we
- * do in other cases) if only one resource is selected"; "we need to make sure someone can't just select a resource with
- * one type, choose full coverage, and then pass"). A type the server declares only on resources the run will not test
- * cannot be met by it, so the run says so at once and how to reach full coverage: "test another resource that looks like
- * it has full coverage (we could identify candidates), or have them test across all resources to meet full coverage if
- * one resource doesn't have every type", and "It's a quick scan too so we can tell them quickly."
+ * whichever resources a run tests. Coverage is checked beyond the resources selected, so a run cannot select a resource
+ * with one type, choose full coverage and pass. A type the server declares only on resources the run will not test
+ * cannot be met by it, so the run says so at once and how to reach full coverage: test another resource that looks like
+ * it has full coverage (the run can name candidates), or test across all resources when no one resource has every type.
+ * The scan is quick, so the answer comes early.
  *
  * The scan never fails a run the coverage step would pass. It flags a type only when it is declared on a resource the
  * run will not test (so the coverage step counts it as declared, `core.ts` `unsampled`) and no resource the run tests

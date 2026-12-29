@@ -2007,9 +2007,8 @@ program
 
 // ── Mark a variations report and push it (write side) ──
 //
-// The same thing the review UI's Submit does. Josh, 2026-10-04: "client passes the variations report
-// and comments and the backend should do everything from there", and it "should make the same output
-// as if a user is on the UI".
+// The same thing the review UI's Submit does. The client passes the variations report and its comments,
+// and the backend does everything from there, with the same output as a user on the review UI.
 //
 // SO THIS IS ONE REQUEST. Marking an item is a field on its change, not a separate call. A sheet row
 // sets `ignore`, `remove` or `flaggedForFastTrack` on the entry it names and optionally appends a

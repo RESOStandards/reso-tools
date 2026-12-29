@@ -122,9 +122,9 @@ const fetchAndParseMetadata = (config: CoreConfig): PipelineStep<CoreContext> =>
     const validation = await validateMetadata(metadataXml);
     const validationErrors = collectValidationErrors(validation);
 
-    // The resources to test (Josh, 2026-11-12): the ones the run names, else every resource the server declares that
-    // the Data Dictionary defines. "It should be every RESO resource, we can't expect their local ones to be
-    // compliant", and a provider may name a subset: "anyone can choose a subset anyway". Before, a run that named none
+    // The resources to test: the ones the run names, else every resource the server declares that the Data Dictionary
+    // defines. Every RESO resource is tested, since local resources cannot be expected to comply, and a provider may
+    // name a subset. Before, a run that named none
     // tested six listing resources, and a server serving none of those was asked for nothing.
     const declaredResources = declaredResourcesOf(metadata);
     const ddResources = ctx.resourcesNamed ? undefined : ddResourcesFor(ctx.version);
@@ -280,7 +280,7 @@ export const requiredResourceNotServedReport = (resource: string): ResourceTestR
  * OData requires at least one (a compound key is several), so this is a metadata defect, and the CSDL validator
  * already reports it with the spec citation. Core reads the key from the provider's own `<Key>` and substitutes
  * nothing, so without one there is no way to project the key or address a single entity — and anything requiring
- * a key FAILS rather than running against a fabricated one (Josh, 2026-10-01). Standard or local resource alike.
+ * a key FAILS rather than running against a fabricated one. Standard or local resource alike.
  * No sample request was issued, so this never sets `deadlineReached`.
  */
 export const noKeyDeclaredReport = (resource: string): ResourceTestReport => ({
@@ -346,8 +346,8 @@ export const NO_DD_REFERENCE =
 /**
  * Core specification Section 3.2: "Web API Servers MUST expose at least one Property, Member, Office, Media, or
  * InternetTracking Data Dictionary resource in order to be certified." That is eligibility, separate from which resources
- * are tested (Josh, 2026-11-12: "the server just MUST have at least one of those resources, but those aren't the only
- * ones we test"). Before every RESO resource was tested by default, the six-resource default happened to stop a server
+ * are tested: a server must have at least one of these resources, and they are not the only ones tested. Before every
+ * RESO resource was tested by default, the six-resource default happened to stop a server
  * with none of these, by testing nothing; the rule is now checked by name.
  */
 export const CERTIFYING_RESOURCES: ReadonlyArray<string> = ['Property', 'Member', 'Office', 'Media', 'InternetTracking'];
@@ -792,7 +792,7 @@ const sampleAndTest = (config: CoreConfig): PipelineStep<CoreContext> => ({
     // A run that ran out of time is `incomplete` only if it observed no real failure.
     const deadlineReached = resourceReports.some(r => r.deadlineReached);
     // The records sampled across every resource. At zero nothing was tested on a record, so a run that otherwise
-    // completed fails (Josh, 2026-11-04: "no Cert should work with 0 records across the board"). An empty required
+    // completed fails: no certification passes with zero records. An empty required
     // resource already fails on its own, but a run on optional resources alone could pass on none. A run the deadline
     // cut short stays incomplete, and the certification rule refuses it either way. The report writer reads this
     // step's failure as a failed prior step, so the report and the step still agree.
@@ -801,8 +801,8 @@ const sampleAndTest = (config: CoreConfig): PipelineStep<CoreContext> => ({
     // Full type coverage (type-coverage.ts), always required: every type the server has met on some resource tested and
     // its required tests passed. A type the server has nowhere is not required. A run that tested no record measured
     // nothing, and fails on that instead.
-    // Types are seen across every element the server declares, standard and local (Josh, 2026-11-12: "but that's across
-    // all standard and local elements"; "we must never have seen them"). A resource the run did not test (a local one
+    // Types are seen across every element the server declares, standard and local, and a type is skipped only when it
+    // was never seen. A resource the run did not test (a local one
     // left out, or one a narrowed run did not name) has no sample, so its declared types can only be named. A resource
     // tested that returned no records is Not Applicable under the serving rules, and adds none.
     const parsedMetadata = ctx.metadata as ParsedMetadata | undefined;

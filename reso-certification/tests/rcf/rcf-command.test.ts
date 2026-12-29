@@ -285,7 +285,7 @@ describe('runRcf (offline)', () => {
     ).rejects.toMatchObject({ schemaFailure: true });
   });
 
-  // RCF is taken as-is (Josh, 2026-09-21): the Data Dictionary allows extension, and an RCF submission carries no
+  // RCF is taken as-is: the Data Dictionary allows extension, and an RCF submission carries no
   // provider metadata to "advertise" anything against. Local fields and enumeration values outside the standard
   // set are accepted, always; a field that matches the DD must have the right type (error); a value that exceeds
   // the DD's length, precision or scale is a warning.

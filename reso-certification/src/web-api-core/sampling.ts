@@ -236,8 +236,8 @@ export const NO_RECORDS_SAMPLED = 'all – no records found';
  * 400 on every scenario, misattributed to the server. The previous `?? 'ListingKey'` was also wrong for every
  * resource but Property.
  *
- * Josh, 2026-10-01: "we should just get their key and fail if their resource doesn't have a key definition,
- * standard or local, if we try and do anything that requires a key." So the Core pipeline FAILS the resource on
+ * Core reads the provider's own key, and anything that needs a key fails when the resource, standard or local, has no
+ * key definition. So the Core pipeline FAILS the resource on
  * this marker (`noKeyDeclaredReport`) rather than skipping it, and no sample request is issued for it.
  */
 export const NO_KEY_DECLARED = 'all – no key declared in $metadata';
@@ -322,13 +322,13 @@ export interface SampledRecords {
 
 /**
  * Collect up to {@link SAMPLE_TOP} records, following `@odata.nextLink` until the target is met or the server
- * runs out of pages (Josh, 2026-10-03: "if we can page we need to sample up to 1000"). Before this, sampling
+ * runs out of pages: a server that pages is sampled up to 1000. Before this, sampling
  * issued a single `$top=1000` and kept whatever came back, so a provider whose page size is capped below 1000
  * was silently under-sampled — and since fill rate within the standard set is the field-ranking key, a thin
  * sample degrades selection without saying so.
  *
- * `@odata.count` is deliberately NOT consulted. Providers' counts are frequently wrong (Josh, 2026-10-03:
- * "they're off all the time"), so the only trusted stopping conditions are our own record tally and the
+ * `@odata.count` is deliberately NOT consulted. Providers' counts are frequently wrong, so the only trusted
+ * stopping conditions are our own record tally and the
  * absence of a forward link.
  */
 const sampleRecords = async (firstUrl: string, authToken: string, requester: ODataRequester): Promise<SampledRecords> => {
@@ -478,7 +478,7 @@ export const rankCollectionNavs = <T extends { readonly name: string }>(
  * A future-dated field is NOT excluded here. Of the scenarios grounded on this slot, only `lt now()` and
  * `le now()` need a value at or before now; the rest compare against a SAMPLED value or only sort, and work the
  * same on a future-dated field. Restricting the whole family for those two would leave a well-populated
- * future-dated field untested (Josh, 2026-10-01). Those two draw from {@link selectTimestampFieldForNow} instead.
+ * future-dated field untested. Those two draw from {@link selectTimestampFieldForNow} instead.
  */
 export const rankDatetimeFields = (
   datetimeFields: ReadonlyArray<string>,
@@ -572,8 +572,8 @@ export const selectTimestampFieldForNow = (
  *
  * `ModificationTimestamp` first, then DD-standard fields by usage, then local ones (`rankDatetimeFields`), and for the
  * `lt/le now()` pair the first of those holding a past value. A provider may name another field, as the Commander's
- * `TimestampField` allowed, so a run can be equivalent to Core 2.0.0 (Josh, 2026-11-03: "we should always default to
- * ModificationTimestamp but still let them modify. DD tests the ModTS rule explicitly."). It is then binding: every
+ * `TimestampField` allowed, so a run can be equivalent to Core 2.0.0. The default is always ModificationTimestamp, and
+ * the Data Dictionary tests the ModificationTimestamp rule itself. A named field is then binding: every
  * timestamp scenario uses it, the `now()` pair included.
  *
  * So a named field must be able to exercise all of them: populated with two or more values, as for every overridable
@@ -601,8 +601,8 @@ export const selectTimestampFields = (
 };
 
 /** The non-gating warning for a resource whose sampled data carries no usable `ModificationTimestamp`. Core does
- *  not fail for it — a standard resource missing the field is a Data Dictionary matter, not a Core one (Josh,
- *  2026-10-01) — but the tester should hear it, because keys and timestamps are required for DD testing and the
+ *  not fail for it — a standard resource missing the field is a Data Dictionary matter, not a Core one — but the
+ *  tester should hear it, because keys and timestamps are required for DD testing and the
  *  timestamp scenarios are now grounded on a substitute field. Undefined when the field is present and populated. */
 export const modificationTimestampWarning = (
   datetimeFields: ReadonlyArray<string>,

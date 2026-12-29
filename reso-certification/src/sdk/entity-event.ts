@@ -178,7 +178,7 @@ const runTests = (config: EntityEventConfig): PipelineStep<EntityEventContext> =
     });
     const { passed, failed } = testReport.summary;
     // Each validated event is a record read back and checked against the metadata. A run that validated none tested
-    // nothing, so it fails (Josh, 2026-11-04: "no Cert should work with 0 records across the board").
+    // nothing, so it fails: no certification passes with zero records.
     const { eventsValidated } = testReport.dataValidation;
     const status = failed > 0 || eventsValidated === 0 ? ('failed' as const) : ('passed' as const);
 

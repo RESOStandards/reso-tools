@@ -13,12 +13,12 @@ const { getReferenceMetadata } = require(resolve(import.meta.dirname, '../../src
  * `urn:reso:metadata:{version}:resource:{resource-name}`, lowercase resource name; RCF allows additional
  * trailing parameters), and the length severity follows the ACQUISITION PATH, never the annotation's presence.
  *
- * Severity table (Josh, 2026-09-17):  RCF payload → absent / malformed / version or resource disagreement = error;
+ * Severity table (2026-09-17):  RCF payload → absent / malformed / version or resource disagreement = error;
  * transport-acquired (Web API Core, DD replicated over the provider's Web API) → absent allowed and the other
  * three are warnings until DD 3.0, when the context becomes required and they fail; `maxLength` overflow is a
  * MUST on the transport path with or without a context, advisory on an RCF payload.
  *
- * Amendment (Josh, 2026-09-21): RCF is taken as-is. On the DECLARED rcf path local fields and values outside the
+ * Amendment (2026-09-21): RCF is taken as-is. On the DECLARED rcf path local fields and values outside the
  * standard set are accepted; a DD field is held to its type; length, precision and scale beyond the DD's are
  * warnings (a scale-0 decimal over its precision cap or with a fractional value); the Int16/32/64 range caps and a
  * non-numeric value stay the type MUST. Transport and the presence heuristic are unchanged.

@@ -4,11 +4,10 @@ import type { LevelBuckets, ReportEntry, VariationLevelKey } from './constants.j
 /**
  * Marking a variations report the way the review UI marks it.
  *
- * The flow, in Josh's words (2026-10-04): "we got a variations report, we're submitting it for
- * review as Admin on behalf of the provider, then, after we started the review, we selected FT on
- * the item I mentioned, and added a comment about it as admin." And the governing constraint:
- * "client passes the variations report and comments and the backend should do everything from
- * there", which "should make the same output as if a user is on the UI".
+ * The flow: a variations report arrives; an admin submits it for review on the provider's behalf,
+ * starts the review, marks an item for Fast Track and adds a comment about it. The governing
+ * constraint: the client passes the variations report and its comments, and the backend does
+ * everything from there, with the same output as a user on the review UI.
  *
  * SO THERE IS ONE REQUEST, NOT TWO. Marking an item is not a separate call: it is a field on the
  * change inside the report. The service's `VariationsChange` declares `ignore`,
@@ -136,14 +135,14 @@ const depthMismatch = (row: DecisionSheetRow): string | undefined => {
 /**
  * A comment in a variations conversation thread: what was said, when, and who may read it.
  *
- * `from` IS ABSENT and is filled from the auth context. Josh: "there's no comment attribution, it
- * comes from the submitter", and "it's from Admin targeted at providerUoi". It is also the only
+ * `from` IS ABSENT and is filled from the auth context: a comment carries no attribution of its own;
+ * it comes from the submitter, an admin writing to `providerUoi`. It is also the only
  * shape a client could honestly produce: the caller's identity is columns on the token row, read by
  * the Lambda authorizer and handed to the handler. The bearer token is an opaque key, not a JWT with
  * claims to read.
  *
- * `to` IS REQUIRED, and it is not a label. Josh: "the provider here controls who can see it - the
- * to", and "that means anyone who has an account at providerUoi sees it." It is the comment's
+ * `to` IS REQUIRED, and it is not a label: the provider in `to` controls who can see the comment,
+ * and anyone with an account at that `providerUoi` sees it. It is the comment's
  * VISIBILITY SCOPE, read off the report's own `providerUoi` -- a fact about the report, not a claim
  * about the caller -- and an absent one is a refusal rather than an empty string. An empty `to` is
  * not "addressed to nobody": it is a readership nothing defines, on the field that decides who sees

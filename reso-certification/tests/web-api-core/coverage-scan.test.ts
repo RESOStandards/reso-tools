@@ -1,9 +1,9 @@
 /**
- * Full type coverage across resources (Josh, 2026-11-15). Coverage is always required, and the types a server has are
- * read across every resource it declares, whichever resources a run tests: "we need to make sure someone can't just
- * select a resource with one type, choose full coverage, and then pass". A run whose resources cannot meet a type the
- * server declares elsewhere fails at once, from the metadata, and says how to reach full coverage: "test another
- * resource that looks like it has full coverage (we could identify candidates), or have them test across all resources".
+ * Full type coverage across resources. Coverage is always required, and the types a server has are read across every
+ * resource it declares, whichever resources a run tests, so a run cannot select a resource with one type, choose full
+ * coverage and pass. A run whose resources cannot meet a type the server declares elsewhere fails at once, from the
+ * metadata, and says how to reach full coverage: test another resource that looks like it has full coverage (the run
+ * can name candidates), or test across all resources.
  *
  * And the strict option is gone: `--full-coverage` also failed a type the server does not have, which the rule does not
  * require. It is still accepted, and changes nothing.

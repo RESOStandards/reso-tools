@@ -295,8 +295,7 @@ const runTests = (config: AddEditConfig): PipelineStep<AddEditContext> => ({
     });
 
     const { passed, failed } = testReport.summary;
-    // A run that acted on no record tested nothing, so it fails (Josh, 2026-11-04: "no Cert should work with 0 records
-    // across the board").
+    // A run that acted on no record tested nothing, so it fails: no certification passes with zero records.
     const recordsWritten = recordsWrittenBy(testReport.scenarios);
     const status = failed > 0 || recordsWritten === 0 ? ('failed' as const) : ('passed' as const);
     const cleanup = testReport.cleanup ?? { removed: [], notRemoved: [], left: [] };
@@ -372,7 +371,7 @@ const writeComplianceReports = (config: AddEditConfig): PipelineStep<AddEditCont
 
 /**
  * Add/Edit's own certification rule: every step must have passed. A run on auto payloads certifies what it
- * passed like any other (Josh, 2026-10-30): the report records the actions and formats tested.
+ * passed like any other: the report records the actions and formats tested.
  *
  * Exported so the rule can be tested directly. The alternative is reaching it only through a full pipeline run
  * against a live server, which would leave the rule itself unobserved.

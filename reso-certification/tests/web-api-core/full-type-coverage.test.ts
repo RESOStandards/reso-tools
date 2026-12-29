@@ -11,7 +11,7 @@ import { type ScenarioResult, type SkipKind, type TypeCoverage, buildCoverage } 
 import { coverageFails, coverageFailureReasons, typeCoverageOf } from '../../src/web-api-core/type-coverage.js';
 
 /**
- * Full type coverage (Josh, 2026-11-03): every data type the Core tests exercise, met on some field of some resource
+ * Full type coverage: every data type the Core tests exercise, met on some field of some resource
  * tested. Every run measures it and its report says whether it was achieved, and the run reaches for it: a field that
  * cannot give a type its tests is not picked over one that can.
  *
@@ -61,8 +61,7 @@ describe('whether a run met every type', () => {
   });
 
   it('requires a type declared on a resource the run did not test, so naming one resource does not narrow it', () => {
-    // Josh, 2026-11-15: "we need to make sure someone can't just select a resource with one type, choose full
-    // coverage, and then pass". Core 2.0.0 parity is no longer a mode that excuses the rest.
+    // A run cannot select a resource with one type, choose full coverage and pass. Core 2.0.0 parity is no longer a mode that excuses the rest.
     const verdict = typeCoverageOf(
       [without(allMet('Property'), 'multiLookup')],
       [],
@@ -112,10 +111,10 @@ describe('the multi-valued lookup a run tests', () => {
 });
 
 /**
- * All data types are required for Web API Core when the server has them, whether in standard or local fields (Josh,
- * 2026-11-12). "Has" is what the metadata declares, across every element: "if they have the types they have to fail if
- * they don't provide some field that can be sampled with that type"; "if they don't have the type at all it can be
- * skipped", "but we must never have seen them". When scanning cannot meet a declared type, the server names the field,
+ * All data types are required for Web API Core when the server has them, whether in standard or local fields. "Has" is
+ * what the metadata declares, across every element: a server that declares a type fails if it provides no field that
+ * can be sampled with that type, and a type is skipped only when the server does not have it and it was never seen.
+ * When scanning cannot meet a declared type, the server names the field,
  * and the reason suggests the most populated ones.
  */
 describe('a type the server declares must be met and must pass', () => {
@@ -258,7 +257,7 @@ describe('a type the server declares must be met and must pass', () => {
 
   it('has no strict mode: a type the server never declares fails nothing, and gives no reason', () => {
     // The strict mode (--full-coverage) failed any missing type, declared or not; the rule does not require a type the
-    // server does not have (Josh, 2026-11-15), so there is one decision and nothing can switch it.
+    // server does not have, so there is one decision and nothing can switch it.
     const verdict = typeCoverageOf([report('Property', metExcept('date', []))]);
     expect(coverageFails(verdict, true)).toBe(false);
     expect(coverageFailureReasons(verdict)).toEqual([]);
@@ -270,8 +269,8 @@ describe('a type the server declares must be met and must pass', () => {
   });
 
   /**
-   * What must not be lost for an MLS (Josh, 2026-11-12): its Property resource carries all six types, so all six are
-   * declared and all six must be met. "We need to see each type exercised."
+   * What must not be lost for an MLS: its Property resource carries all six types, so all six are declared and all six
+   * must be met. Each type has to be seen exercised.
    */
   it('requires all six types of an MLS whose Property resource carries them, and fails a run that misses any one', () => {
     const properties = [

@@ -1,6 +1,6 @@
 /**
- * The Assistant's progress while a question is answered, the way the web client shows it (Josh, 2026-12-06: "the
- * progress should replace in place, then disappear when the answer comes back"). At a terminal it is one line that
+ * The Assistant's progress while a question is answered, the way the web client shows it: each status replaces the
+ * last in place, and the progress disappears when the answer comes back. At a terminal it is one line that
  * rewrites itself and is cleared before the answer prints. Piped or redirected, each status is its own line, so a log
  * keeps them all.
  */

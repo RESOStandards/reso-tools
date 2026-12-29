@@ -10,8 +10,8 @@
  *
  * This pins the behavior with the minimum input that produces the case — one field, one lookup
  * element, neither candidate already served — so the two-candidate path cannot regress to one
- * unnoticed. Josh, 2026-10-05: "if we have Modified in the system, and they don't have ModifiedGross
- * or ModifiedNet in their metadata, then they'll get two suggestions, one for each."
+ * unnoticed. A server that serves `Modified` and has neither `ModifiedGross` nor `ModifiedNet` in its
+ * metadata gets two suggestions, one for each.
  *
  * The field is deliberately one whose name DIFFERS from its lookup name: `AvailableLeaseType` is
  * served by the `ExistingLeaseType` enum, which 154 DD 2.1 enum fields do in some form. Matching

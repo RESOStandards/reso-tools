@@ -1,6 +1,6 @@
 /**
- * Which resources a Core run tests (Josh, 2026-11-12): "It should be every RESO resource, we can't expect their local
- * ones to be compliant", unless the run names them ("anyone can choose a subset anyway").
+ * Which resources a Core run tests: every RESO resource, since local resources cannot be expected to comply, unless the
+ * run names a subset.
  *
  * Before, a run that named none tested six listing resources (Property, Member, Office, Media, OpenHouse, Showing). RESO's
  * own Web API serves OUID, Lookup and EntityEvent, so its run asked for nothing and reported "No resource returned any
