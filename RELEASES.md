@@ -132,7 +132,8 @@ that answered anything other than 200 as every record being gone.
 - **The reference server** reads keys with the same rules. A duration key is read only in quotes, with or without its
   prefix; an enumeration key may carry its type name; a binary key needs its `binary` prefix. A write to EntityEvent,
   or to Lookup in `string` enum mode, is answered 405 Method Not Allowed with an `Allow: GET` header and an OData
-  error, where it was 404. A deployment with `READ_ONLY=true` still has no write routes, and answers 404 as before.
+  error, where it was 404, in every deployment. With `READ_ONLY=true`, a write to any other resource is answered 404
+  as before.
 - **The EntityEvent report's `sequenceRange`** gives a sequence above 2^53 as its digits in a string, since JSON
   numbers at that size are rounded by most readers. Smaller sequences are numbers, as before.
 - **The EntityEvent mock server** follows the same rule: `EntityEventSequence` is `Edm.Int64`, a quoted value for it

@@ -249,9 +249,9 @@ Three settings let a deployment serve a chosen set of resources and nothing else
 | `READ_ONLY=true` | No `POST`, `PATCH` or `DELETE` route on any resource. |
 | `PRODUCTION_INSTANCE=true` | A production instance serving real data rather than the self-contained reference server. It serves only the service document, `/$metadata`, the resource routes and `/health` (no Swagger UI, mock OAuth token endpoint, admin routes, outbound proxy, UI endpoints or static files), and it leaves the database as it finds it: no table, index or collection setup and no Lookup seeding at start, because a production database is set up and migrated separately. |
 
-EntityEvent, and Lookup in `string` enum mode, are read-only whatever the settings. Without `READ_ONLY`, a `POST`,
-`PUT`, `PATCH` or `DELETE` to either is answered `405 Method Not Allowed`, with an `Allow: GET` header and an OData
-error.
+EntityEvent, and Lookup in `string` enum mode, are read-only whatever the settings. A `POST`, `PUT`, `PATCH` or
+`DELETE` to either is answered `405 Method Not Allowed`, with an `Allow: GET` header and an OData error, with or
+without `READ_ONLY`. Under `READ_ONLY`, a write to any other resource is answered 404.
 
 `READ_ONLY` is separate from `PRODUCTION_INSTANCE`, so a production instance can accept changes later. Without these
 settings the server behaves as before: a self-contained reference server that sets up its own database.

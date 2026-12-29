@@ -113,13 +113,18 @@ export const createApp = async (options: CreateAppOptions): Promise<AppInstance>
     ...new Set([...config.resources, ...(config.enumMode === 'string' ? ['Lookup'] : []), ...(config.entityEvent ? ['EntityEvent'] : [])])
   ];
 
+  // Resources that are read-only by their nature: the Lookup Resource and EntityEvent, which nothing but the server's own
+  // processes writes to.
+  const readOnlyByNature: ReadonlySet<string> = new Set([
+    ...(config.enumMode === 'string' ? ['Lookup'] : []),
+    ...(config.entityEvent ? ['EntityEvent'] : [])
+  ]);
   // Read-only resources should not have POST/PATCH/DELETE routes. READ_ONLY makes every resource read-only.
-  const readOnlyResources: ReadonlySet<string> = config.readOnly
-    ? new Set(activeResources)
-    : new Set([...(config.enumMode === 'string' ? ['Lookup'] : []), ...(config.entityEvent ? ['EntityEvent'] : [])]);
-  // A write to a resource that is read-only by its nature (the Lookup Resource, EntityEvent) is answered 405. Under
-  // READ_ONLY a deployment has no write routes at all, and a write is answered 404 as it always was.
-  const methodNotAllowedResources: ReadonlySet<string> = config.readOnly ? new Set() : readOnlyResources;
+  const readOnlyResources: ReadonlySet<string> = config.readOnly ? new Set(activeResources) : readOnlyByNature;
+  // A write to a resource that is read-only by its nature is answered 405 in every deployment, READ_ONLY included
+  // (Josh, 2026-12-29: "EE should answer 405 to attempted writes"). Under READ_ONLY every other resource has no write
+  // routes, and a write to it is answered 404 as it always was.
+  const methodNotAllowedResources: ReadonlySet<string> = readOnlyByNature;
 
   const resourceSpecs = activeResources
     .map(resource => ({
