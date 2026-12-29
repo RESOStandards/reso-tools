@@ -3,15 +3,12 @@
  *
  * Core reads a resource by sampling its records and choosing fields from them, and its scenarios lean on
  * ModificationTimestamp and on a string key. EntityEvent and InternetTracking have no ModificationTimestamp (Data
- * Dictionary 2.0 and 2.1), and the key of EntityEvent, EntityEventSequence, is an Edm.Int64. Josh, 2026-12-29:
- * "we should ignore EntityEvent entirely in Core. Separate endorsement", and "I'm inclined not to test
- * InternetTracking on Core".
+ * Dictionary 2.0 and 2.1), and the key of EntityEvent, EntityEventSequence, is an Edm.Int64. EntityEvent is certified
+ * by its own endorsement, and InternetTracking is left to the Data Dictionary endorsement.
  *
  * Core makes no request to either. Each is still reported, as not tested, so it never drops silently out of a run. A
  * server that has nothing else Core can certify is sent to the endorsement that applies (`instead`): EntityEvent to the
- * EntityEvent endorsement, InternetTracking to the Data Dictionary (Josh: "if all they have is EntityEvent and nothing
- * else that can be sampled for Core, then we could just tell them to use the EE endorsement instead"; "For
- * InternetTracking we could just tell them to test DD").
+ * EntityEvent endorsement, InternetTracking to the Data Dictionary.
  */
 
 interface NotTested {

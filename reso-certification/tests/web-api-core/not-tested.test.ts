@@ -1,8 +1,8 @@
 /**
  * Resources Web API Core does not test: EntityEvent and InternetTracking (web-api-core/not-tested.ts).
  *
- * Josh, 2026-12-29: "we should ignore EntityEvent entirely in Core. Separate endorsement", and not InternetTracking
- * either. Core makes no request to either and reports each as not tested. A server with nothing else Core can certify
+ * EntityEvent is certified by its own endorsement and InternetTracking by the Data Dictionary endorsement, so Core
+ * makes no request to either and reports each as not tested. A server with nothing else Core can certify
  * is told what to run instead. A whole `runCoreCompliance` against a fetch-level mock, so the requests Core makes are
  * what is checked.
  */

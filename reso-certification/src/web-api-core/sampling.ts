@@ -216,8 +216,8 @@ export const WELL_KNOWN_RESOURCES: ReadonlyArray<{ readonly resource: string; re
  * declared-but-not-served carve-out (see serving.ts): a resource in this set that is determinately
  * declared-but-not-served is a clean FAIL; anything else is Not Applicable.
  *
- * EntityEvent was on this list until 2026-12-29, when Core stopped testing it (not-tested.ts). Josh: "we should
- * ignore EntityEvent entirely in Core. Separate endorsement."
+ * EntityEvent was on this list until 2026-12-29, when Core stopped testing it (not-tested.ts): EntityEvent is
+ * certified by its own endorsement.
  */
 export const REQUIRED_RESOURCES_V21 = ['Property', 'Member', 'Office', 'Field', 'Lookup'];
 
