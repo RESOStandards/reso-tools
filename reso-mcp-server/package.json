@@ -45,7 +45,7 @@
     "@reso-standards/reso-client": "^0.2.0",
     "@reso-standards/reso-metadata-utils": "^0.1.0",
     "@reso-standards/reso-validation": "^0.1.0",
-    "zod": "^3.23.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
