@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { collectFailures, collectOptionalUnsupported, humanizeDuration, printRunSummary, runHeaderSummary } from '../../src/cli/render.js';
+import {
+  collectFailures,
+  collectOptionalUnsupported,
+  humanizeDuration,
+  printRunSummary,
+  runHeaderSummary,
+  shownProgress
+} from '../../src/cli/render.js';
 import type { PipelineResult } from '../../src/sdk/types.js';
 
 describe('humanizeDuration', () => {
@@ -192,5 +199,55 @@ describe('printRunSummary — certification', () => {
 
   it('says nothing when the run is eligible', () => {
     expect(captured(resultWith({ valid: true }))).not.toContain('Not eligible');
+  });
+});
+
+describe('printRunSummary – text a server sent', () => {
+  // OSC 52 asks a terminal to write the clipboard, and CSI 2J clears the screen. Both arrive as text in an error body.
+  const served = 'Expected HTTP 200, got 400 – \u001b]52;c;ZXZpbA==\u0007\u001b[2Jsee body';
+  const shown = 'Expected HTTP 200, got 400 – see body';
+
+  it('prints the text in every list and nothing a terminal would act on', () => {
+    const result = {
+      status: 'failed',
+      endorsement: 'core',
+      duration: 0,
+      steps: [],
+      certification: { valid: false, reasons: [served] },
+      context: {
+        resourceReports: [
+          {
+            resource: 'Property',
+            scenarios: [
+              { name: 'fetch-by-key', passed: false, assertions: [{ passed: false, description: served }], warnings: [served] },
+              { name: 'contains', passed: false, optional: true, assertions: [{ passed: false, description: served }] }
+            ]
+          }
+        ]
+      }
+    } as unknown as PipelineResult;
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      lines.push(args.map(String).join(' '));
+    });
+    printRunSummary(result, 'default' as never);
+    spy.mockRestore();
+
+    expect(lines.filter(line => line.includes(shown))).toHaveLength(4);
+    const printed = lines.join('\n');
+    expect(printed).not.toContain('\u001b');
+    expect(printed).not.toContain('\u0007');
+  });
+});
+
+describe('shownProgress', () => {
+  it('shows a step message as text, without what a terminal would act on', () => {
+    const update = { step: 'Fetch metadata', status: 'running', message: 'answered \u001b]52;c;ZXZpbA==\u0007\u001b[2Jwith text' } as const;
+    expect(shownProgress(update)).toEqual({ ...update, message: 'answered with text' });
+  });
+
+  it('passes an update without a message through as it is', () => {
+    const update = { step: 'Fetch metadata', status: 'passed' } as const;
+    expect(shownProgress(update)).toBe(update);
   });
 });

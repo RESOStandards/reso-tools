@@ -18,6 +18,7 @@ import { runComplianceTests } from '../sdk/index.js';
 import { RUN_ADD_EDIT_SCENARIOS, RUN_CORE_SCENARIOS, RUN_ENTITY_EVENT_SCENARIOS } from '../sdk/step-names.js';
 import type { ComplianceConfig, CoreProgressDetail, CoreResourcePhase, PipelineResult, StepProgress, StepStatus } from '../sdk/types.js';
 import { maskSecrets } from './secrets.js';
+import { withoutTerminalControls } from './terminal-markdown.js';
 
 /** Rendering mode derived from CLI flags. */
 export type RenderMode = 'default' | 'verbose' | 'silent';
@@ -317,6 +318,11 @@ const stepProgressRenderer = (view: ReturnType<typeof createCoreProgressView>): 
   };
 };
 
+/** A progress update as the terminal shows it. A step's message can quote a server, so it is shown as text and never
+ *  acted on: it is cleaned here, before a renderer adds its own colors. Exported so that can be asserted. */
+export const shownProgress = (progress: StepProgress): StepProgress =>
+  progress.message === undefined ? progress : { ...progress, message: withoutTerminalControls(progress.message) };
+
 /** Generic progress renderer. The title is always the run's identity and never changes mid-run; the body is
  *  whichever provider claims the update. An endorsement with its own inner info goes in the list ahead of
  *  `stepProgressRenderer`, which claims everything left over. */
@@ -334,8 +340,9 @@ const handleProgress = (
     replicationProgressRenderer(),
     stepProgressRenderer(view)
   ];
-  return (progress: StepProgress): void => {
+  return (update: StepProgress): void => {
     task.title = label;
+    const progress = shownProgress(update);
     const claimed = renderers.find(r => r.claims(progress));
     const rendered = claimed?.render(progress, renderMode);
     if (rendered !== undefined) task.output = rendered;
@@ -410,6 +417,9 @@ export const collectWarnings = (result: PipelineResult): ReadonlyArray<string> =
  *
  * Exported so what it prints can be asserted. The not-eligible section is the kind of line that is
  * easy to lose in a later refactor precisely because the run around it passed.
+ *
+ * A line can quote a server (an error body, a value it served), so each is printed as text: escape sequences and
+ * control characters are removed at the terminal, and the report files keep the text as received.
  */
 export const printRunSummary = (result: PipelineResult, renderMode: RenderMode): void => {
   if (renderMode === 'silent') return;
@@ -419,7 +429,7 @@ export const printRunSummary = (result: PipelineResult, renderMode: RenderMode):
     const failures = collectFailures(result);
     if (failures.length > 0) {
       console.log(`Failures (${failures.length}):`);
-      for (const f of failures) console.log(`  ✗ ${f}`);
+      for (const f of failures) console.log(withoutTerminalControls(`  ✗ ${f}`));
     }
   }
   // Optional-test scenarios that weren't supported get their own section (distinct `·` marker + header) so they
@@ -427,7 +437,7 @@ export const printRunSummary = (result: PipelineResult, renderMode: RenderMode):
   const optionalUnsupported = collectOptionalUnsupported(result);
   if (optionalUnsupported.length > 0) {
     console.log(`Optional – not supported (${optionalUnsupported.length}):`);
-    for (const f of optionalUnsupported) console.log(`  · ${f}`);
+    for (const f of optionalUnsupported) console.log(withoutTerminalControls(`  · ${f}`));
   }
   // Eligibility for certification is a different question from the verdict, so it gets its own
   // section rather than being folded into failures: a run can pass everything it ran and still not
@@ -435,14 +445,14 @@ export const printRunSummary = (result: PipelineResult, renderMode: RenderMode):
   // whole case it exists for, and the terminal is where an operator actually looks.
   if (!result.certification.valid) {
     console.log(`Not eligible for certification (${result.certification.reasons.length}):`);
-    for (const reason of result.certification.reasons) console.log(`  ⊘ ${reason}`);
+    for (const reason of result.certification.reasons) console.log(withoutTerminalControls(`  ⊘ ${reason}`));
   }
   // Non-gating warnings — surfaced on EVERY run (they never move the verdict or exit code), so observe-then-flip
   // checks (single-enum ne) and future Fast Track / DD 3.0 suggestions are visible without failing anyone.
   const warnings = collectWarnings(result);
   if (warnings.length > 0) {
     console.log(`Non-gating warnings (${warnings.length}):`);
-    for (const w of warnings) console.log(`  ⚠ ${w}`);
+    for (const w of warnings) console.log(withoutTerminalControls(`  ⚠ ${w}`));
   }
 };
 
@@ -577,7 +587,7 @@ export const runConfigEntries = async (
     // On stderr, whatever the render mode: the exit code alone would not say which entries or why.
     console.error(`Stopped before producing a result (${stopped.length} of ${settled.length}):`);
     // The error is whatever stopped the run, which can quote a request: masked, as every other line the CLI prints.
-    for (const s of stopped) console.error(maskSecrets(`  \u2717 ${s.label}: ${s.error}`));
+    for (const s of stopped) console.error(maskSecrets(withoutTerminalControls(`  \u2717 ${s.label}: ${s.error}`)));
   }
   return settled;
 };
