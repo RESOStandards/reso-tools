@@ -133,8 +133,8 @@ describe('a production instance behind a gateway', () => {
   });
 
   it('answers 405 to a write to EntityEvent under READ_ONLY too, and 404 to a write to any other resource', async () => {
-    // Nothing but the server's own processes writes to EntityEvent (Josh, 2026-12-29: "EE should answer 405 to
-    // attempted writes"), so it says so in every deployment; READ_ONLY leaves every other resource answering 404.
+    // Nothing but the server's own processes writes to EntityEvent, so it answers 405 to a write in every deployment;
+    // READ_ONLY leaves every other resource answering 404.
     const { base } = await serve({ resources: ['OUID'], readOnly: true, entityEvent: true });
     const body = { headers: { ...json, 'Content-Type': 'application/json' }, body: '{}' };
     const eventWrites = await Promise.all([
