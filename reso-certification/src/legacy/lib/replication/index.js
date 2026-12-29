@@ -4,7 +4,7 @@ const { readFile, writeFile, mkdir } = require('fs/promises');
 const { join, normalize, resolve } = require('path');
 const { existsSync } = require('fs');
 
-const { REPLICATION_STRATEGIES, fetchTopLevelResourceCount, describeSchemaErrors } = require('./utils');
+const { REPLICATION_STRATEGIES, fetchTopLevelResourceCount, describeSchemaErrors, describeFirstSchemaErrors } = require('./utils');
 const { NOT_OK, getLoggers } = require('../../common');
 
 const { replicationIterator } = require('./replication-iterator');
@@ -347,9 +347,13 @@ const replicate = async ({
                   if (strictMode) {
                     await writeSchemaValidationErrorReport({ outputPath, errorMap: schemaValidationResults });
                     if (throwOnError) {
-                      // The totals travel in the message as well as the attached results: a caller that only
-                      // surfaces `err.message` otherwise reports a failure with no magnitude.
-                      const err = new Error(`Schema validation errors found in the ${resourceName} payload: ${schemaReport.totals}`);
+                      // The totals and the first distinct errors travel in the message as well as the attached
+                      // results: a caller that only surfaces `err.message` otherwise reports a failure with no
+                      // magnitude, and a provider whose run failed in the cloud cannot see which errors they were.
+                      const named = describeFirstSchemaErrors({ errorMap: schemaValidationResults, resourceName });
+                      const err = new Error(
+                        `Schema validation errors found in the ${resourceName} payload: ${schemaReport.totals}.${named ? ` ${named}` : ''}`
+                      );
                       err.schemaValidationResults = schemaValidationResults;
                       throw err;
                     }

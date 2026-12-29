@@ -14,6 +14,16 @@ mock servers, every run whose end result changed went from failing to passing, a
 failing. reso-common keeps each suggested target when two share a value. The reference server adds a draft
 implementation of EntityEvent Subscriptions and Filtering (RCP-49), off by default.
 
+### A schema validation failure names its errors
+
+- **When a run fails on schema validation, its reason now names the first distinct errors**: the rule, the field, the
+  value as it was served, how many times it was found and one record that has it. Until now the reason gave only
+  the totals, so a run that failed in RESO's cloud said "1 error" and not which.
+- Up to three are named, the most frequent first, and the rest are counted with the name of the report that lists
+  them all, `data-availability-schema-validation-errors.json`. A value longer than 60 characters is cut and marked.
+- **The reason is the only change.** What is validated, the totals, the error report and every result are as they
+  were.
+
 ### Sign in from the command line and ask the Assistant
 
 - **`reso-cert shell`** signs you in with the code emailed to you, the way you sign in to certification.reso.org, then

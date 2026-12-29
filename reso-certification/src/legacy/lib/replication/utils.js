@@ -1514,6 +1514,81 @@ const describeSchemaErrors = ({ errorMap, resourceName }) => {
   return { line: `Schema validation (${resourceName}): ${head}${detail}`, totals };
 };
 
+/** How many distinct errors a failure reason names. The rest are counted and left to the error report. */
+const MAX_SCHEMA_ERRORS_NAMED = 3;
+
+/** The longest value a failure reason quotes. A longer one is cut and marked, so one value cannot swamp the line. */
+const MAX_SCHEMA_VALUE_QUOTED = 60;
+
+const quoteSchemaValue = value => {
+  const text = String(value);
+  return `"${text.length > MAX_SCHEMA_VALUE_QUOTED ? `${text.slice(0, MAX_SCHEMA_VALUE_QUOTED)}\u2026` : text}"`;
+};
+
+/**
+ * Name the first distinct schema errors of one resource, for the reason a run gives when it fails on them.
+ *
+ * The reason used to carry only the totals ("1 error, 0 warnings, 1 distinct type"), so a provider whose run failed
+ * knew how many errors there were and not which. This names them: the rule, the field, the value as it was served,
+ * how many times it was found, and one record that has it. A distinct error is one rule, field and value; the
+ * largest error classes come first and, within a class, the most frequent values.
+ *
+ * The record is "one record", never "the first": the validator keeps the keys it saw as object keys, and keys that
+ * look like numbers come back sorted, not in the order they were seen.
+ *
+ * Reads the same accumulator as `describeSchemaErrors` and changes nothing in it. It reports; it decides nothing.
+ *
+ * @param {Object} obj
+ * @param {Object} obj.errorMap the accumulated validation result (`stats` + `errorCache`)
+ * @param {String} obj.resourceName the resource whose errors to name
+ * @param {Number} [obj.limit] how many distinct errors to name
+ * @returns {String|null} null when the resource has no errors
+ */
+const describeFirstSchemaErrors = ({ errorMap, resourceName, limit = MAX_SCHEMA_ERRORS_NAMED }) => {
+  const { errorCache = {} } = errorMap ?? {};
+  const count = n => Number(n || 0).toLocaleString('en-US');
+
+  // Each field in one of the validator's two shapes: an enumeration error records `{ lookups: { value: { count } } }`,
+  // a type error records `{ count, values?: { value: { count } } }`. A field with no recorded value is named alone.
+  const itemsOf = fields =>
+    Object.entries(fields ?? {})
+      .flatMap(([field, node]) => {
+        const values = Object.keys(node?.lookups ?? {}).length > 0 ? node.lookups : (node?.values ?? {});
+        return Object.keys(values).length > 0
+          ? Object.entries(values).map(([value, hit]) => ({ text: `${field} ${quoteSchemaValue(value)}`, n: Number(hit?.count || 0) }))
+          : [{ text: field, n: Number(node?.count || 0) }];
+      })
+      .sort((a, b) => b.n - a.n);
+
+  const classes = Object.entries(errorCache)
+    .map(([message, entry]) => ({ message, hit: entry?.resources?.[resourceName] }))
+    .filter(({ hit }) => hit)
+    .map(({ message, hit }) => {
+      const oneKey = Object.keys(hit.keys ?? {})[0];
+      return {
+        message,
+        n: Number(hit.count || 0),
+        record: hit.keyField && oneKey !== undefined ? `${hit.keyField} ${oneKey}` : null,
+        items: itemsOf(hit.fields)
+      };
+    })
+    .sort((a, b) => b.n - a.n);
+
+  const all = classes.flatMap(({ message, items }) => items.map(item => ({ ...item, message })));
+  const named = all.slice(0, limit);
+  if (named.length === 0) return null;
+
+  const parts = classes
+    .map(c => ({ c, items: named.filter(item => item.message === c.message) }))
+    .filter(({ items }) => items.length > 0)
+    .map(({ c, items }) => {
+      const listed = items.map(item => `${item.text} (${count(item.n)})`).join(', ');
+      return `${c.message}: ${listed}${c.record ? `; one record: ${c.record}` : ''}`;
+    });
+  const more = all.length - named.length;
+  return `${parts.join('. ')}.${more > 0 ? ` ${count(more)} more in ${SCHEMA_VALIDATION_REPORT_FILENAME}.` : ''}`;
+};
+
 module.exports = {
   ERROR_TYPES,
   REPLICATION_DIRECTORY_NAME,
@@ -1529,6 +1604,7 @@ module.exports = {
   writeSchemaValidationWarningsReport,
   SCHEMA_VALIDATION_WARNINGS_FILENAME,
   describeSchemaErrors,
+  describeFirstSchemaErrors,
   processHttpErrorResponse,
   parseResourceNameFromODataRequestUri,
   buildOutputFilePath,
