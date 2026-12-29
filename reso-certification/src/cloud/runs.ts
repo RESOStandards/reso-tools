@@ -13,6 +13,11 @@
  *
  * What the service accepts (which endorsements, which versions, how many entries) is its decision, so
  * nothing here checks it again. A refusal comes back with the service's own reason.
+ *
+ * A redirect is never followed on a POST to the service. The start carries the credentials in its entries, and a
+ * 307 or 308 keeps the method and the body, so following one would send them to whatever host it names. A 3xx
+ * comes back as itself and is reported as a refusal. The GETs carry only the bearer, which `fetch` drops on a
+ * redirect to another origin, and have no body.
  */
 
 import { openAsBlob } from 'node:fs';
@@ -171,6 +176,12 @@ const GATEWAY_FORBIDDEN = 'Forbidden';
 /** A failure the caller can act on, in the service's words where it gave any. */
 const failure = async (response: Response, input: CloudAuthInput, what: string): Promise<Error> => {
   if (response.status === 401) return authRejected(input);
+  if (response.status >= 300 && response.status < 400) {
+    return serviceError(
+      'SERVICE_ERROR',
+      `${what} was refused: the service answered ${response.status}, a redirect, which is never followed.`
+    );
+  }
   const text = await response.text().catch(() => '');
   const body: unknown = (() => {
     try {
@@ -237,6 +248,7 @@ export const reserveCloudRun = async (input: ReserveCloudRunInput): Promise<Clou
   const response = await fetch(`${servicesUrl}${RESERVATIONS_ROUTE}/${path}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    redirect: 'manual',
     body: JSON.stringify({
       providerUoi: input.providerUoi,
       configs: input.targets.map(t => ({
@@ -269,6 +281,7 @@ export const submitCloudRun = async (input: SubmitCloudRunInput): Promise<Accept
   const response = await fetch(`${servicesUrl}${REQUESTS_ROUTE}/${path}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    redirect: 'manual',
     body: JSON.stringify(input.config)
   });
   if (!response.ok) throw await failure(response, input, what);
@@ -327,6 +340,7 @@ export const requestUploadSlot = async (input: UploadSlotInput): Promise<UploadS
   const response = await fetch(`${servicesUrl}${UPLOADS_ROUTE}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    redirect: 'manual',
     body: JSON.stringify({
       certificationRequestId: input.certificationRequestId,
       endorsementName: input.endorsementName,
