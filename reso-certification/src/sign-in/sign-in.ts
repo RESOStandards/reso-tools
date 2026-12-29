@@ -88,17 +88,37 @@ const readBody = async (response: Response): Promise<Body> => {
   return isRecord(parsed) ? parsed : undefined;
 };
 
-/** One request to the session routes. A network failure becomes a `SignInFailure` with status 0 and the address. */
+/**
+ * A redirect, as Node reports it (the 3xx itself) or as a browser `fetch` does under `redirect: 'manual'` (an opaque
+ * response with status 0).
+ */
+const isRedirect = (response: Response): boolean => response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+
+/**
+ * One request to the session routes. A network failure becomes a `SignInFailure` with status 0 and the address.
+ *
+ * A redirect is never followed. These requests carry an email code, a refresh token or a bearer, and a 307 or 308
+ * re-sends the body and the headers to wherever the answer points, so following one would hand the token to an
+ * address nobody chose. The answer is refused instead, and the message names the address that was asked.
+ */
 const call = async (
   transport: CertApiTransport,
   path: string,
   init: RequestInit
 ): Promise<{ readonly status: number; readonly ok: boolean; readonly body: Body }> => {
-  const response = await (transport.fetch ?? fetch)(`${transport.apiOrigin}${SESSION_PATH}${path}`, init).catch((error: unknown) => {
-    const reason =
-      error instanceof Error ? (nonEmpty((error as { cause?: { message?: unknown } }).cause?.message) ?? error.message) : String(error);
-    throw signInFailure(0, `Could not reach the Cert API at ${transport.apiOrigin}: ${reason}`);
-  });
+  const response = await (transport.fetch ?? fetch)(`${transport.apiOrigin}${SESSION_PATH}${path}`, { ...init, redirect: 'manual' }).catch(
+    (error: unknown) => {
+      const reason =
+        error instanceof Error ? (nonEmpty((error as { cause?: { message?: unknown } }).cause?.message) ?? error.message) : String(error);
+      throw signInFailure(0, `Could not reach the Cert API at ${transport.apiOrigin}: ${reason}`);
+    }
+  );
+  if (isRedirect(response)) {
+    throw signInFailure(
+      response.status,
+      `The Cert API at ${transport.apiOrigin} answered with a redirect, which sign-in never follows. Check the address.`
+    );
+  }
   return { status: response.status, ok: response.ok, body: await readBody(response) };
 };
 
