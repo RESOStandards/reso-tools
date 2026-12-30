@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0">
+  <edmx:DataServices>
+    <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="org.reso.metadata">
+      <EntityType Name="Property">
+        <Key><PropertyRef Name="ListingKey"/></Key>
+        <Property Name="ListingKey" Type="Edm.String" Nullable="false" MaxLength="255"/>
+        <Property Name="ListPrice" Type="Edm.Decimal" Precision="14" Scale="2"/>
+        <Property Name="BedroomsTotal" Type="Edm.Int32"/>
+        <Property Name="StandardStatus" Type="org.reso.metadata.enums.StandardStatus"/>
+        <Property Name="Appliances" Type="Collection(org.reso.metadata.enums.Appliances)"/>
+        <Property Name="Cooling" Type="Collection(Edm.String)">
+          <Annotation Term="RESO.OData.Metadata.LookupName" String="Cooling"/>
+        </Property>
+        <Property Name="City" Type="Edm.String" MaxLength="50">
+          <Annotation Term="RESO.OData.Metadata.LookupName" String="City"/>
+        </Property>
+        <Property Name="PublicRemarks" Type="Edm.String" MaxLength="4000"/>
+        <Property Name="Features" Type="org.reso.metadata.enums.Features"/>
+        <Property Name="Mystery" Type="vendor.types.Mystery"/>
+        <Property Name="Location" Type="org.reso.metadata.GeoPoint"/>
+        <Property Name="ModificationTimestamp" Type="Edm.DateTimeOffset" Precision="27"/>
+        <NavigationProperty Name="ListAgent" Type="org.reso.metadata.Member"/>
+        <NavigationProperty Name="BuyerAgent" Type="org.reso.metadata.Member"/>
+        <NavigationProperty Name="Media" Type="Collection(org.reso.metadata.Media)"/>
+      </EntityType>
+      <EntityType Name="Member">
+        <Key><PropertyRef Name="MemberKey"/></Key>
+        <Property Name="MemberKey" Type="Edm.String" Nullable="false"/>
+        <Property Name="MemberFullName" Type="Edm.String"/>
+        <Property Name="ModificationTimestamp" Type="Edm.DateTimeOffset"/>
+      </EntityType>
+      <EntityType Name="Media">
+        <Key><PropertyRef Name="MediaKey"/></Key>
+        <Property Name="MediaKey" Type="Edm.String" Nullable="false"/>
+        <Property Name="Order" Type="Edm.Int32"/>
+        <Property Name="ResourceRecordKey" Type="Edm.String"/>
+      </EntityType>
+      <EntityType Name="EntityEvent">
+        <Key><PropertyRef Name="EntityEventSequence"/></Key>
+        <Property Name="EntityEventSequence" Type="Edm.Int64" Nullable="false"/>
+        <Property Name="ResourceName" Type="Edm.String"/>
+        <Property Name="ResourceRecordKey" Type="Edm.String"/>
+      </EntityType>
+      <ComplexType Name="GeoPoint">
+        <Property Name="Latitude" Type="Edm.Double"/>
+        <Property Name="Longitude" Type="Edm.Double"/>
+      </ComplexType>
+      <EntityContainer Name="RESO">
+        <EntitySet Name="Property" EntityType="org.reso.metadata.Property"/>
+        <EntitySet Name="Member" EntityType="org.reso.metadata.Member"/>
+        <EntitySet Name="Media" EntityType="org.reso.metadata.Media"/>
+        <EntitySet Name="EntityEvent" EntityType="org.reso.metadata.EntityEvent"/>
+      </EntityContainer>
+    </Schema>
+    <Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="org.reso.metadata.enums">
+      <EnumType Name="StandardStatus">
+        <Member Name="Active"/>
+        <Member Name="Pending"/>
+        <Member Name="Closed"/>
+      </EnumType>
+      <EnumType Name="Appliances">
+        <Member Name="Dishwasher"/>
+        <Member Name="Refrigerator"/>
+      </EnumType>
+      <EnumType Name="Features" IsFlags="true">
+        <Member Name="Pool" Value="1"/>
+        <Member Name="Spa" Value="2"/>
+      </EnumType>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>
