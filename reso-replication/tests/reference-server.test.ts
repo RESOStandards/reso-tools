@@ -140,6 +140,7 @@ describe('resuming a run', () => {
     expect(held).toBeGreaterThan(0);
     const resumed = await runToEnd(options);
     expect(resumed.status).toBe('complete');
+    expect(resumed.resumed).toBe(true);
     expect(resumed.walks.filter(walk => walk.end === 'skipped').length).toBeGreaterThan(0);
     for (const plan of plans) expect(store.checkpoint(plan.name)).toEqual(WALK_DONE);
     const total = [...new Set(plans.map(plan => plan.model.name))].reduce((sum, name) => sum + store.countKeys(name), 0);

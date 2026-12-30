@@ -56,6 +56,8 @@ export interface WalkSummary {
   /** Records read inside them, through `$expand`. */
   readonly expandedRecords: number;
   readonly end: WalkEnd;
+  /** The walk started from a position a previous run stored, so this run did not read its earlier pages. */
+  readonly resumed?: boolean;
   readonly error?: string;
 }
 
@@ -105,6 +107,11 @@ export interface RunResult {
   readonly serverCounts: ReadonlyMap<string, number>;
   /** Records without their key: reported as findings, counted by content hash, not held. */
   readonly recordsWithoutKey: number;
+  /**
+   * Some walk was resumed or skipped as already done. Availability, request timing and findings then describe only
+   * what this run read, not the records an earlier run read before it stopped.
+   */
+  readonly resumed: boolean;
 }
 
 /** Timing for one model and origin. Mutable, and local to a run. */
@@ -314,7 +321,15 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
     if (state.stoppedByStrict) break;
     const from = store.checkpoint(plan.name);
     if (isDone(from)) {
-      const skipped: WalkSummary = { walk: plan.name, model: plan.model.name, pages: 0, records: 0, expandedRecords: 0, end: 'skipped' };
+      const skipped: WalkSummary = {
+        walk: plan.name,
+        model: plan.model.name,
+        pages: 0,
+        records: 0,
+        expandedRecords: 0,
+        end: 'skipped',
+        resumed: true
+      };
       summaries.push(skipped);
       yield { type: 'walk-end', summary: skipped };
       continue;
@@ -366,6 +381,7 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
       records: progress.records,
       expandedRecords: progress.expanded,
       end: progress.end,
+      ...(from === undefined ? {} : { resumed: true }),
       ...(progress.error === undefined ? {} : { error: progress.error })
     };
     summaries.push(summary);
@@ -379,7 +395,8 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
     findings,
     requests: [...timings.values()].map(summaryRow),
     serverCounts,
-    recordsWithoutKey: totals.withoutKey
+    recordsWithoutKey: totals.withoutKey,
+    resumed: summaries.some(summary => summary.resumed === true)
   };
 }
 

@@ -211,6 +211,7 @@ const plural = (n: number, word: string): string => `${n.toLocaleString('en-US')
 const runSummary = (result: RunResult, held: number) => ({
   type: 'result',
   status: result.status,
+  resumed: result.resumed,
   walks: result.walks.length,
   walksSkipped: result.walks.filter(walk => walk.end === 'skipped').length,
   walksFailed: result.walks.filter(walk => walk.end === 'error').length,
@@ -306,6 +307,11 @@ const replicateCommand = async (values: Values, io: CliIo): Promise<number> => {
           `${summary.recordsWithErrors} with errors, ${summary.recordsWithWarnings} with warnings.`
       );
       if (written.length > 0) io.stdout(`Wrote ${written.map(file => file.name).join(', ')} to ${values.out}.`);
+      if (summary.resumed) {
+        io.stdout(
+          'Resumed: the counts, timing and findings above, and any files written, describe only what this run read, not the records read before it stopped.'
+        );
+      }
     }
     return result.status === 'complete' ? EXIT.done : result.status === 'stopped-strict' ? EXIT.stoppedStrict : EXIT.failed;
   } finally {

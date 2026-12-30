@@ -3,7 +3,7 @@
  * after a delete, read events by consumer, and the exit codes.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -77,6 +77,7 @@ describe('the command line', () => {
     expect(first.code, first.err.join('\n')).toBe(EXIT.done);
     expect(first.result).toMatchObject({
       status: 'complete',
+      resumed: false,
       walks: 1,
       walksSkipped: 0,
       recordsRead: 50,
@@ -88,7 +89,10 @@ describe('the command line', () => {
 
     const again = await cli(...REPLICATE());
     expect(again.code).toBe(EXIT.done);
-    expect(again.result).toMatchObject({ status: 'complete', walks: 1, walksSkipped: 1, recordsRead: 0, recordsHeld: 50 });
+    expect(again.result).toMatchObject({ status: 'complete', resumed: true, walks: 1, walksSkipped: 1, recordsRead: 0, recordsHeld: 50 });
+    // The files a resumed run writes describe only what it read, and say so.
+    const summary = JSON.parse(readFileSync(join(dir('out'), ENGINE_FILES.replication), 'utf8')) as { Resumed?: unknown };
+    expect(summary.Resumed).toBe(true);
   });
 
   it('audits the records held after a delete on the server', async () => {

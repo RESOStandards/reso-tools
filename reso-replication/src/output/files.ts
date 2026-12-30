@@ -33,6 +33,7 @@ export const engineFileContents = (result: RunResult): ReadonlyArray<readonly [s
     JSON.stringify(
       {
         Status: result.status,
+        Resumed: result.resumed,
         RecordsWithoutKey: result.recordsWithoutKey,
         RecordsWithErrors: result.findings.totals().errors,
         RecordsWithWarnings: result.findings.totals().warnings,
