@@ -35,7 +35,7 @@ button saves the conversation as a Markdown file.
 
 ### In RESO Desktop
 
-[RESO Desktop](../reso-desktop-client/) shows **Assistant** in the sidebar once your account has access. It is the same
+[RESO Desktop](../../reso-desktop-client/doc/GUIDE.md) shows **Assistant** in the sidebar once your account has access. It is the same
 Assistant as on the web, inside the app you already use for certification and the Data Dictionary.
 
 ![The RESO Assistant in RESO Desktop](assistant-desktop.svg)
@@ -124,7 +124,7 @@ Under each answer on the web and in RESO Desktop:
 
 ## Where to Next
 
-* **[RESO Desktop](../reso-desktop-client/)** – certification, the Data Dictionary and any RESO server in one app.
+* **[RESO Desktop](../../reso-desktop-client/doc/GUIDE.md)** – certification, the Data Dictionary and any RESO server in one app.
 * **[RESO Certification](../reso-certification/)** – the command line, including `reso-cert shell` and `reso-cert ask`.
 * **[RESO MCP Server](../reso-mcp-server/)** – connect an AI agent to a RESO server.
 * **Ask for access** – dev+assistant@reso.org.

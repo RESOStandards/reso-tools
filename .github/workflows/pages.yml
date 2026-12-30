@@ -244,6 +244,10 @@ jobs:
           # examples/* and src/* references go to GitHub blob/tree URLs;
           # sibling-package references like ../reso-validation/ continue to
           # work because tools.reso.org already has /packages/<name>/.
+          #
+          # A folder with no package.json (the desktop app, the Assistant) has a guide and no package
+          # page, so a link to it goes to its guide. A link to another guide in the form that also
+          # works on GitHub, ../../<folder>/doc/GUIDE.md, goes to that guide.
 
           packages=(
             "reso-common:@reso-standards/reso-common"
@@ -340,10 +344,17 @@ jobs:
               doc_rules+=(-e "s|\]\(${escaped}\)|](/${DOC_ASSET_DIR}/${pkg_dir}/${base})|g")
               doc_rules+=(-e "s|(src\|href)=\"${escaped}\"|\1=\"/${DOC_ASSET_DIR}/${pkg_dir}/${base}\"|g")
             done
+            local entry other
+            for entry in "${packages[@]}"; do
+              other="${entry%%:*}"
+              [ -f "${other}/package.json" ] && continue
+              doc_rules+=(-e "s|\]\((\.\./)+${other}/(doc/GUIDE\.md)?(#[A-Za-z0-9._-]*)?\)|](/guides/${other}/\3)|g")
+            done
             sed -E \
               "${doc_rules[@]}" \
               -e "s|\]\(\.\./src/([a-z0-9_/-]+)/README\.md(#[A-Za-z0-9._-]*)?\)|\](/packages/${pkg_dir}/\1/\2)|g" \
               -e "s|\]\(\.\./README\.md(#[A-Za-z0-9._-]*)?\)|\](/packages/${pkg_dir}/\1)|g" \
+              -e "s|\]\(\.\./\.\./([a-z0-9-]+)/doc/GUIDE\.md(#[A-Za-z0-9._-]*)?\)|\](/guides/\1/\2)|g" \
               -e "s|\]\(\.\./\.\./reso-([a-z0-9-]+)/\)|\](/packages/reso-\1/)|g" \
               -e "s|\]\(\.\./\.\./odata-expression-parser/\)|\](/packages/odata-expression-parser/)|g" \
               -e "s|\]\(\.\./\.\./\)|\](${GH_TREE}/${pkg_dir})|g" \
@@ -439,7 +450,13 @@ jobs:
           ---
 
           FRONT
-              cat "$file" >> ".github/pages/${slug}.md"
+              # These files sit at the repository root, so their links name a folder first. A folder's
+              # README is its package page and its doc/GUIDE.md is its guide; on the site, a link left
+              # as a path would resolve under /releases/ or /security/ and 404.
+              sed -E \
+                -e "s|\]\(([a-z0-9-]+)/README\.md(#[A-Za-z0-9._-]*)?\)|\](/packages/\1/\2)|g" \
+                -e "s|\]\(([a-z0-9-]+)/doc/GUIDE\.md(#[A-Za-z0-9._-]*)?\)|\](/guides/\1/\2)|g" \
+                < "$file" >> ".github/pages/${slug}.md"
             fi
           done
 
