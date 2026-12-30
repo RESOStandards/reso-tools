@@ -23,6 +23,8 @@
       "reso-reference-server/src/**/*.ts",
       "reso-reference-server/src/**/*.tsx",
       "reso-reference-server/src/**/*.js",
+      "reso-replication/src/**/*.ts",
+      "reso-replication/tests/**/*.ts",
       "reso-validation/src/**/*.ts",
       "reso-validation/src/**/*.tsx",
       "reso-validation/src/**/*.js",
