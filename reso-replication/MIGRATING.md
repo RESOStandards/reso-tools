@@ -123,11 +123,12 @@ Some checks are the same as before:
 
 - RCF payloads may carry local fields and values outside an enumeration's members, and a length or precision past the declared one is a warning.
 - Annotations, any property with `@` in its name, are never findings.
-- The `@reso.context` messages are unchanged.
+- The `@reso.context` messages for RCF payloads are unchanged.
 - Neither checks the scale of a decimal whose scale is not 0.
 
-One difference is in what the command line applies:
+Two things `reso-cert` does are not done by `reso-replicate`:
 
 - **Enumeration exemptions.** Certification exempts some fields' enumerations from the advertised-values rule, by Data Dictionary version, in `schema-validation-settings.json`. `reso-replicate` does not apply those exemptions, so on the Web API path an exempted field's values can be errors. The library applies them when given (`ignoreEnumerations`).
+- **`@reso.context` on Web API pages.** `reso-cert` checks the context a Web API page carries: before Data Dictionary 3.0, a context that is present and wrong is a warning, and an absent one is not reported. `reso-replicate` checks the context of RCF payloads only, so on the Web API path a wrong context is not reported.
 
 Enumerations are found from the CSDL metadata alone: a declared `EnumType`, or an `Edm.String` field with a `RESO.OData.Metadata.LookupName` annotation. For RCF payloads without `--metadata`, the CSDL is written from the Data Dictionary reference for the payloads' version.
