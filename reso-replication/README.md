@@ -4,6 +4,8 @@ Replicate records from a RESO Web API or from RESO Common Format files, hold eac
 
 > **Status:** 0.1.0, in development and not yet published to npm. Build it from the [`reso-tools`](https://github.com/RESOStandards/reso-tools) monorepo.
 
+Moving from `reso-cert replicate` or `reso-cert rcf`? See [Moving from reso-cert to reso-replicate](MIGRATING.md).
+
 ## What It Does
 
 - **Walks** a service by one of three strategies: newest first by `ModificationTimestamp` and key, following `@odata.nextLink`, or following `@odata.nextLink` over records modified since a cutoff. The timestamp walk asks for the records after the last one it holds, by timestamp and then key, so no record is read twice or skipped at a page boundary, even when more records share one timestamp than a page holds.

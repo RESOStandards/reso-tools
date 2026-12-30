@@ -23,7 +23,8 @@
   },
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "MIGRATING.md"
   ],
   "publishConfig": {
     "access": "public"
