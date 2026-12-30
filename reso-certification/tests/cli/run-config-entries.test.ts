@@ -79,6 +79,14 @@ describe('runConfigEntries', () => {
     expect(stderr).toEqual(['Stopped before producing a result (1 of 1):', `  ✗ Feed one: ${NOT_A_DIRECTORY}`]);
   });
 
+  it('prints the error that stopped a run as text, without what a terminal would act on', async () => {
+    sdk.runComplianceTests.mockRejectedValue(new Error('refused \u001b]52;c;ZXZpbA==\u0007\u001b[2Jby the server'));
+
+    await runConfigEntries([{ config: config('https://one.example.com'), label: 'Feed one' }], 'silent');
+
+    expect(stderr).toEqual(['Stopped before producing a result (1 of 1):', '  ✗ Feed one: refused by the server']);
+  });
+
   it('prints nothing about stopped entries when every run produced a result', async () => {
     sdk.runComplianceTests.mockResolvedValue(passed);
 
