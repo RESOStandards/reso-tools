@@ -155,6 +155,74 @@ describe('submitCloudRun', () => {
     unset('RESO_SERVICES_URL');
     await expect(submit()).rejects.toThrow('Cloud runs: RESO_SERVICES_URL is not set.');
   });
+
+  it.each([307, 308])('refuses a %i to another origin, and never sends the configuration on to it', async status => {
+    const { createServer } = await import('node:http');
+    const reachedElsewhere: string[] = [];
+    const elsewhere = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        reachedElsewhere.push(`${request.method} ${Buffer.concat(chunks).toString()}`);
+        response.statusCode = 202;
+        response.setHeader('content-type', 'application/json');
+        response.end(JSON.stringify(accepted));
+      });
+    });
+    await new Promise<void>(done => elsewhere.listen(0, '127.0.0.1', done));
+    const elsewherePort = (elsewhere.address() as { port: number }).port;
+    const service = createServer((request, response) => {
+      request.resume();
+      request.on('end', () => {
+        response.statusCode = status;
+        response.setHeader('location', `http://127.0.0.1:${elsewherePort}/elsewhere`);
+        response.end();
+      });
+    });
+    await new Promise<void>(done => service.listen(0, '127.0.0.1', done));
+    process.env.RESO_SERVICES_URL = `http://127.0.0.1:${(service.address() as { port: number }).port}`;
+    try {
+      await expect(submit()).rejects.toThrow(`answered ${status}, a redirect, which is never followed`);
+      expect(reachedElsewhere).toEqual([]);
+    } finally {
+      service.close();
+      elsewhere.close();
+    }
+  });
+});
+
+describe('the POSTs to the service', () => {
+  it('never follow a redirect, and each reports one as a refusal', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(reply(308, '', 'Permanent Redirect'));
+    vi.stubGlobal('fetch', fetchMock);
+    const refused = 'answered 308, a redirect, which is never followed';
+
+    await expect(submit()).rejects.toMatchObject({ code: 'SERVICE_ERROR', message: expect.stringContaining(refused) });
+    await expect(
+      reserveCloudRun({
+        bearerToken: TOKEN,
+        endorsementName: CLOUD_ENDORSEMENT.webApiCore,
+        endorsementVersion: '2.1.0',
+        providerUoi: 'T00000000',
+        targets: [{ recipientUoi: 'M00000000', providerUsi: '99999' }]
+      })
+    ).rejects.toThrow(refused);
+    await expect(
+      requestUploadSlot({
+        bearerToken: TOKEN,
+        certificationRequestId: 'test-T00000000-1700000000000',
+        endorsementName: CLOUD_ENDORSEMENT.resoCommonFormat,
+        endorsementVersion: '2.1',
+        recipientUoi: 'M00000000',
+        providerUsi: '99999',
+        fingerprint: 'a'.repeat(64),
+        bytes: 1234
+      })
+    ).rejects.toThrow(refused);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.map(([, init]) => init.redirect)).toEqual(['manual', 'manual', 'manual']);
+  });
 });
 
 describe('configProviderUoi', () => {
