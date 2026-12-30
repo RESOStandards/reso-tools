@@ -37,6 +37,8 @@ export const engineFileContents = (result: RunResult): ReadonlyArray<readonly [s
         RecordsWithoutKey: result.recordsWithoutKey,
         RecordsWithErrors: result.findings.totals().errors,
         RecordsWithWarnings: result.findings.totals().warnings,
+        PayloadsWithErrors: result.findings.payloadTotals().errors,
+        PayloadsWithWarnings: result.findings.payloadTotals().warnings,
         ServerCounts: Object.fromEntries(result.serverCounts),
         Walks: result.walks
       },

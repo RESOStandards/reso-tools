@@ -8,8 +8,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { type CliIo, EXIT, runCli } from '../src/cli/command.js';
+import { EXIT } from '../src/cli/command.js';
 import { ENGINE_FILES } from '../src/output/files.js';
+import { cli } from './support/cli.js';
 import { ADMIN_TOKEN, type Running, serve } from './support/reference-server.js';
 
 const state: { server?: Running; dir?: string } = {};
@@ -31,15 +32,6 @@ const base = (): string => {
 const dir = (name: string): string => {
   if (!state.dir) throw new Error('no folder');
   return join(state.dir, name);
-};
-
-const cli = async (...argv: ReadonlyArray<string>) => {
-  const out: string[] = [];
-  const err: string[] = [];
-  const io: CliIo = { stdout: line => out.push(line), stderr: line => err.push(line), env: {} };
-  const code = await runCli(argv, io);
-  const lines = out.filter(line => line.startsWith('{')).map(line => JSON.parse(line) as Record<string, unknown>);
-  return { code, out, err, lines, result: lines.find(line => line.type === 'result') };
 };
 
 const REPLICATE = (): ReadonlyArray<string> => [
@@ -69,7 +61,7 @@ describe('the command line', () => {
     const unknown = await cli('replicate', '--url', 'http://127.0.0.1:9', '--nope');
     expect(unknown.code).toBe(EXIT.usage);
     expect(unknown.err.join('\n')).toContain('Commands');
-    expect((await cli('replicate')).err[0]).toContain('--url is required');
+    expect((await cli('replicate')).err[0]).toContain('--url or --rcf is required');
   });
 
   it('replicates into a state directory, writes the report files and resumes', async () => {

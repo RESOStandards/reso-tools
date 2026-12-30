@@ -319,7 +319,8 @@ export async function* mergeAudit(options: AuditOptions): AsyncGenerator<AuditEv
     );
     const added = addOps.filter(op => op.op === 'putRecord').length;
     if (addOps.length + removeOps.length > 0) {
-      const views = added > 0 ? viewOpsFor(store, engine, { serviceRoot, credentialLabel: options.credentialLabel }, model.name) : [];
+      const views =
+        added > 0 ? viewOpsFor(store, engine, { source: serviceRoot, credentialLabel: options.credentialLabel }, model.name) : [];
       // One event per record touched: the latest. A removed record's earlier upsert has nothing left to tell a reader.
       const touched = [...new Set([...observed.map(record => record.id), ...gone.map(record => record.id)])];
       await store.commit([...views, ...addOps, ...removeOps, ...touched.map((id): StoreOp => ({ op: 'compactKey', id }))]);

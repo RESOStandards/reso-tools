@@ -41,12 +41,14 @@
   },
   "dependencies": {
     "@reso-standards/odata-expression-parser": "^0.3.0",
+    "@reso-standards/reso-common": "^0.4.2",
     "@reso-standards/reso-metadata-utils": "^0.1.4",
+    "@streamparser/json": "0.0.26",
     "ajv": "^8.18.0",
-    "ajv-formats": "^3.0.1"
+    "ajv-formats": "^3.0.1",
+    "yauzl": "^3.3.0"
   },
   "devDependencies": {
-    "@reso-standards/reso-common": "^0.4.2",
     "@reso-standards/reso-reference-server": "^0.10.0",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0",

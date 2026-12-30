@@ -7,11 +7,12 @@
  * Two builds:
  * - `transport`: a record read from a provider's Web API is held to what the provider's metadata declares. Types,
  *   ranges, formats, enumeration members, advertised fields and lengths are all MUST.
- * - `rcf`: a RESO Common Format payload is taken as it is. A value outside an enumeration's members is accepted, and
- *   length and precision beyond the declared ones are SHOULD.
+ * - `rcf`: a RESO Common Format payload is taken as it is. The Data Dictionary allows extension, so a field the
+ *   metadata does not declare and a value outside an enumeration's members are accepted, and length and precision beyond
+ *   the declared ones are SHOULD. A declared field is still held to its type.
  *
  * Kept from the earlier validator: annotations (any property with `@` in its name) are never findings; a field the
- * metadata does not declare is a MUST; an `Edm.String` lookup's values MUST be values the Lookup Resource lists for
+ * metadata does not declare is a MUST on the transport path; an `Edm.String` lookup's values MUST be values the Lookup Resource lists for
  * its LookupName, when the Lookup Resource's values are given (`stringLookupValues`), and a LookupName it lists no
  * values for accepts none; a field listed under `ignoreEnumerations` in the settings has its enumeration members
  * accepted without a finding.
@@ -21,6 +22,8 @@
  * - A scale-0 decimal is bounded below as well as above.
  * - `Edm.TimeOfDay`, `Edm.Guid`, `Edm.Byte` and `Edm.SByte` are typed; before, they fell through to `object`.
  * - A complex type's properties are validated; before, a complex field accepted anything.
+ * - `Edm.DateTimeOffset` and `Edm.Date` values MUST be valid date-times and dates. The earlier generator meant to check
+ *   them, but compared each field's Edm type with the JSON type it maps to, which never matched, so it never did.
  */
 
 import { integerRange } from '@reso-standards/odata-expression-parser';
@@ -33,7 +36,7 @@ export type Acquisition = 'transport' | 'rcf';
 export type Severity = 'error' | 'warning';
 
 /** The kind of rule a finding broke. */
-export type Rule = 'type' | 'range' | 'format' | 'enumeration' | 'length' | 'precision' | 'undeclared' | 'key' | 'shape';
+export type Rule = 'type' | 'range' | 'format' | 'enumeration' | 'length' | 'precision' | 'undeclared' | 'key' | 'shape' | 'context';
 
 export interface SchemaOptions {
   readonly acquisition: Acquisition;
@@ -173,7 +176,11 @@ export const buildSchemas = (engine: EngineModel, options: SchemaOptions): Reado
     const rules = fields.map(field => [field.name, fieldSchemas(engine, model, field, options)] as const);
     return {
       name: model.name,
-      must: objectSchema(Object.fromEntries(rules.map(([name, rule]) => [name, rule.must])), model.navigationOrder, true),
+      must: objectSchema(
+        Object.fromEntries(rules.map(([name, rule]) => [name, rule.must])),
+        model.navigationOrder,
+        options.acquisition !== 'rcf'
+      ),
       should: objectSchema(
         Object.fromEntries(rules.filter(([, rule]) => Object.keys(rule.should).length > 0).map(([name, rule]) => [name, rule.should])),
         model.navigationOrder,

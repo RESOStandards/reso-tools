@@ -13,7 +13,8 @@ import { type JsonValue, contentHash, hasKey, recordKeyOf, viewFingerprint } fro
 import type { EngineModel } from '../model/types.js';
 import { type Availability, createAvailabilityObserver } from '../observe/availability.js';
 import type { HttpClient } from '../sources/http.js';
-import { type Page, type WalkPlan, serverCount, walk } from '../sources/walks.js';
+import { type Source, odataSource } from '../sources/source.js';
+import type { Page, WalkPlan } from '../sources/walks.js';
 import { observeOps } from '../state/protocol.js';
 import type { StateStore, StoreOp, StoredRecord } from '../state/types.js';
 import { type Findings, createFindings } from '../validate/findings.js';
@@ -26,10 +27,13 @@ export const WALK_DONE = { done: true } as const;
 const isDone = (position: JsonValue | undefined): boolean =>
   position !== null && typeof position === 'object' && !Array.isArray(position) && (position as { done?: unknown }).done === true;
 
-export interface RunOptions {
+/** Where a run reads: a Web API, by its client and service root, or any source. */
+export type RunSource = { readonly http: HttpClient; readonly serviceRoot: string } | { readonly source: Source };
+
+export type RunOptions = RunSource & RunSettings;
+
+export interface RunSettings {
   readonly engine: EngineModel;
-  readonly http: HttpClient;
-  readonly serviceRoot: string;
   readonly plans: ReadonlyArray<WalkPlan>;
   readonly store: StateStore;
   /** Validate every record. Without one, the run is pure replication. */
@@ -42,7 +46,16 @@ export interface RunOptions {
   readonly credentialLabel?: string;
   /** The time a record is observed at (ISO 8601). */
   readonly now?: () => string;
+  /**
+   * The collector findings are added to, holding any the caller made before the run, such as findings about RCF
+   * payloads as a whole. Default: a new one.
+   */
+  readonly findings?: Findings;
 }
+
+/** The source a run reads from. */
+export const sourceOf = (options: RunSource): Source =>
+  'source' in options ? options.source : odataSource(options.http, options.serviceRoot);
 
 /** Why a walk ended. */
 export type WalkEnd = 'done' | 'limit' | 'strict' | 'error' | 'skipped';
@@ -159,7 +172,12 @@ const summaryRow = (timing: Timing): RequestSummaryRow => ({
       })
 });
 
-const pageSizeOf = (plan: WalkPlan): number => (plan.strategy.kind === 'nextLink' ? plan.strategy.maxPageSize : plan.strategy.top);
+const pageSizeOf = (plan: WalkPlan): number =>
+  plan.strategy.kind === 'nextLink'
+    ? plan.strategy.maxPageSize
+    : plan.strategy.kind === 'keyset'
+      ? plan.strategy.top
+      : plan.strategy.pageSize;
 
 const dateFieldOf = (plan: WalkPlan): string | undefined =>
   plan.strategy.kind === 'keyset'
@@ -183,11 +201,11 @@ const keyFinding = (missing: ReadonlyArray<string>): Violation => ({
 export const viewOpsFor = (
   store: StateStore,
   engine: EngineModel,
-  view: { readonly serviceRoot: string; readonly credentialLabel?: string },
+  view: { readonly source: string; readonly credentialLabel?: string },
   name: string
 ): ReadonlyArray<StoreOp> => {
   const fingerprint = viewFingerprint({
-    source: view.serviceRoot,
+    source: view.source,
     credentialLabel: view.credentialLabel,
     model: name,
     fields: engine.models.get(name)?.fieldOrder ?? []
@@ -212,10 +230,11 @@ interface PageWork {
 
 /** Runs the plans, yielding what happens, and returns the result. */
 export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, RunResult> {
-  const { engine, http, serviceRoot, plans, store, validator } = options;
+  const { engine, plans, store, validator } = options;
+  const source = sourceOf(options);
   const now = options.now ?? (() => new Date().toISOString());
   const availability = createAvailabilityObserver(engine);
-  const findings = createFindings();
+  const findings = options.findings ?? createFindings();
   // Local to the run: timing by origin key, and the views this run has recorded.
   const timings = new Map<string, Timing>();
   const views = new Set<string>();
@@ -223,12 +242,12 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
 
   const topLevelModels = [...new Set(plans.map(plan => plan.model.name))];
   const counted =
-    options.serverCounts === false
+    options.serverCounts === false || source.count === undefined
       ? []
       : await Promise.all(
           topLevelModels.map(async name => {
             const model = engine.models.get(name);
-            return [name, model ? await serverCount(http, serviceRoot, model) : undefined] as const;
+            return [name, model && source.count ? await source.count(model) : undefined] as const;
           })
         );
   const serverCounts = new Map(counted.filter((entry): entry is readonly [string, number] => entry[1] !== undefined));
@@ -238,7 +257,7 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
     const models = [...new Set(flat.map(record => record.model.name))].filter(name => !views.has(name));
     return models.flatMap((name): ReadonlyArray<StoreOp> => {
       views.add(name);
-      return viewOpsFor(store, engine, { serviceRoot, credentialLabel: options.credentialLabel }, name);
+      return viewOpsFor(store, engine, { source: source.label, credentialLabel: options.credentialLabel }, name);
     });
   };
 
@@ -265,17 +284,19 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
     const observedAt = now();
     const flat = page.records.flatMap(record => flatten(engine, plan.model, record));
     const counted = new Set<string>();
-    // The top-level origin is timed even for a page with no records.
-    const topKey = originKey(plan.model.name, {});
-    const top: Timing = timings.get(topKey) ?? { model: plan.model.name, ms: [], bytes: [], records: 0 };
-    timings.set(topKey, top);
-    top.ms.push(page.ms);
-    top.bytes.push(page.bytes);
-    top.pageSize = pageSizeOf(plan);
-    counted.add(topKey);
+    // Only HTTP responses are timed. The top-level origin is timed even for a page with no records.
+    if (source.overHttp) {
+      const topKey = originKey(plan.model.name, {});
+      const top: Timing = timings.get(topKey) ?? { model: plan.model.name, ms: [], bytes: [], records: 0 };
+      timings.set(topKey, top);
+      top.ms.push(page.ms);
+      top.bytes.push(page.bytes);
+      top.pageSize = pageSizeOf(plan);
+      counted.add(topKey);
+    }
     const keys = flat.map(record => recordKeyOf(record.model, record.data));
     const work = flat.map((record, index) => {
-      timeOrigin(record, page, pageSizeOf(plan), counted);
+      if (source.overHttp) timeOrigin(record, page, pageSizeOf(plan), counted);
       const key = keys[index];
       const hash = contentHash(record.data);
       const identity = hasKey(key) ? key.id : `#${hash}`;
@@ -340,7 +361,7 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
     // Local to this walk: what it has read so far.
     const progress = { pages: 0, records: 0, expanded: 0, end: 'done' as WalkEnd, error: undefined as string | undefined };
     try {
-      for await (const page of walk(http, serviceRoot, plan, from)) {
+      for await (const page of source.pages(plan, from)) {
         const work = workOn(plan, page);
         const { ops, result } = observeOps(store, work.observed);
         const position: JsonValue = page.next === undefined ? WALK_DONE : page.next;

@@ -4,6 +4,7 @@
 
 export * from './model/types.js';
 export { buildModel, buildModelFromSchema, elementTypeOf, requireModel } from './model/build-model.js';
+export * from './model/reference.js';
 export * from './identity/record-identity.js';
 export * from './state/types.js';
 export { createStateCore, STORE_OP_ERROR } from './state/state-core.js';
@@ -12,6 +13,10 @@ export * from './state/journal-store.js';
 export * from './state/protocol.js';
 export * from './sources/http.js';
 export * from './sources/walks.js';
+export * from './sources/source.js';
+export * from './sources/rcf-read.js';
+export * from './sources/rcf-context.js';
+export * from './sources/rcf.js';
 export * from './engine/flatten.js';
 export * from './engine/plans.js';
 export * from './engine/run.js';

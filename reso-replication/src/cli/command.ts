@@ -4,6 +4,8 @@
  * ```
  * reso-replicate replicate --url <service root> [--state <dir>] [--models A,B] [--strategies a,b] [--validate]
  *                          [--strict] [--out <dir>] [--json]
+ * reso-replicate replicate --rcf <file, zip or directory> [--dd-version <x.y>] [--state <dir>] [--validate] ...
+ * reso-replicate validate  --rcf <file, zip or directory> | --url <service root>  [--strict] [--out <dir>] [--json]
  * reso-replicate audit     --url <service root> --state <dir> --model <Model> [--method counts|keys] [--json]
  * reso-replicate events    --state <dir> --consumer <name> [--limit <n>] [--commit] [--json]
  * ```
@@ -11,7 +13,7 @@
  * A run with `--state` keeps its records, events and positions in that directory, so the same command run again
  * resumes where it stopped. The bearer token is read from the environment variable that `--token-env` names
  * (`RESO_TOKEN` by default) and is never printed. Metadata comes from `--metadata <file>`, or else the service's
- * `$metadata`.
+ * `$metadata`, or for RESO Common Format files the Data Dictionary reference for the version their context names.
  *
  * `--json` writes one JSON object per line: each event as it happens, then a `result` line.
  */
@@ -20,17 +22,21 @@ import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { type AuditMethod, type AuditResult, mergeAudit } from '../audit/merge-audit.js';
 import { DEFAULT_PAGE_SIZE, DEFAULT_RECORD_LIMIT, STRATEGIES, type StrategyName, ddPlans } from '../engine/plans.js';
-import { type RunResult, replicate } from '../engine/run.js';
+import { type RunResult, type RunSource, replicate } from '../engine/run.js';
 import { jsonLine, progressHook } from '../hooks/progress.js';
 import { buildModel } from '../model/build-model.js';
+import { referenceModel, referencePath } from '../model/reference.js';
 import type { EngineModel } from '../model/types.js';
 import { writeEngineFiles } from '../output/files.js';
 import { type HttpClient, type HttpTextClient, createHttpClient } from '../sources/http.js';
-import { nextLinkOf, onServiceOrigin, recordsOf } from '../sources/walks.js';
+import { openRcfInput, scanRcfInput } from '../sources/rcf-read.js';
+import { planRcf, rcfSource, rcfVersion } from '../sources/rcf.js';
+import { type WalkPlan, nextLinkOf, onServiceOrigin, recordsOf } from '../sources/walks.js';
 import { openJournalStore } from '../state/journal-store.js';
 import { createMemoryStore } from '../state/memory-store.js';
 import type { StateStore } from '../state/types.js';
-import { createValidator } from '../validate/schema.js';
+import { type Findings, createFindings } from '../validate/findings.js';
+import { type RecordValidator, createValidator } from '../validate/schema.js';
 
 /** Exit codes. */
 export const EXIT = {
@@ -38,7 +44,8 @@ export const EXIT = {
   failed: 1,
   usage: 2,
   stoppedStrict: 3,
-  notAuditable: 4
+  notAuditable: 4,
+  findings: 5
 } as const;
 
 export const DEFAULT_TOKEN_ENV = 'RESO_TOKEN';
@@ -51,22 +58,27 @@ export interface CliIo {
   readonly now?: () => number;
 }
 
-export const USAGE = `reso-replicate: replicate a RESO Web API, audit what is held, and read change events.
+export const USAGE = `reso-replicate: replicate a RESO Web API or RESO Common Format files, audit what is held, and read
+change events.
 
 Commands
-  replicate   Walk the service and hold every record. With --state, the same command again resumes.
+  replicate   Walk the service, or read the files, and hold every record. With --state, the same command again resumes.
+  validate    replicate --validate, failing (exit 5) when a record or payload has an error, or no record was read.
   audit       Reconcile the records held for one model with the server, and hold what changed.
   events      Read the change events a consumer has not read yet.
 
 Options
   --url <service root>       The RESO Web API service root.
-  --metadata <file>          CSDL metadata; default: the service's $metadata.
+  --rcf <path>               RESO Common Format payloads: a .json file, a .zip or a directory of either.
+  --dd-version <x.y>         The Data Dictionary version of --rcf input (default: the first payload's context).
+  --metadata <file>          CSDL metadata; default: the service's $metadata, or for --rcf the Data Dictionary
+                             reference for the version.
   --token-env <name>         The environment variable holding the bearer token (default ${DEFAULT_TOKEN_ENV}).
   --state <dir>              Where records, events and positions are kept. Without it a run is held in memory.
   --json                     One JSON object per line: each event, then a result line.
 
 replicate
-  --models <A,B>             The models to walk (default: every entity set).
+  --models <A,B>             The models to walk (default: every entity set, or every payload).
   --strategies <a,b>         ${Object.values(STRATEGIES).join(', ')} (default: all three).
   --expand <how>             each, together or none (default each).
   --page-size <n>            Records per page (default ${DEFAULT_PAGE_SIZE}).
@@ -74,7 +86,8 @@ replicate
   --filter <expr>            A filter every request carries.
   --delay-ms <n>             A pause between requests.
   --validate                 Validate every record against the metadata and the Lookup Resource.
-  --strict                   Stop at the end of the first page with a schema error.
+  --strict                   Stop at the end of the first page with a schema error; with --rcf, before
+                             reading a record when a payload's context has one.
   --out <dir>                Write Availability.json, RequestSummary.json and the findings here.
 
 audit
@@ -89,10 +102,13 @@ events
   --commit                   Move the consumer's position past the events printed.
 
 Exit codes
-  0 done · 1 failed · 2 usage · 3 stopped by --strict on a schema error · 4 the model cannot be audited`;
+  0 done · 1 failed · 2 usage · 3 stopped by --strict on a schema error · 4 the model cannot be audited
+  5 validate found an error, or read no record`;
 
 const OPTIONS = {
   url: { type: 'string' },
+  rcf: { type: 'string' },
+  'dd-version': { type: 'string' },
   metadata: { type: 'string' },
   'token-env': { type: 'string' },
   state: { type: 'string' },
@@ -220,25 +236,35 @@ const runSummary = (result: RunResult, held: number) => ({
   recordsWithoutKey: result.recordsWithoutKey,
   recordsWithErrors: result.findings.totals().errors,
   recordsWithWarnings: result.findings.totals().warnings,
+  payloadsWithErrors: result.findings.payloadTotals().errors,
+  payloadsWithWarnings: result.findings.payloadTotals().warnings,
   errors: result.walks.flatMap(walk => (walk.error === undefined ? [] : [`${walk.walk}: ${walk.error}`]))
 });
 
-const replicateCommand = async (values: Values, io: CliIo): Promise<number> => {
+/** A run, prepared: its model, its walks, where it reads, and what was found before it. Close it when done. */
+interface Prepared {
+  readonly engine: EngineModel;
+  readonly plans: ReadonlyArray<WalkPlan>;
+  readonly source: RunSource;
+  readonly validator?: RecordValidator;
+  readonly findings: Findings;
+  /** What the preparation found, printed before the run. */
+  readonly notes: ReadonlyArray<string>;
+  /** Fields the result line adds. */
+  readonly summary: Readonly<Record<string, unknown>>;
+  /** A run with no walk is still run: an RCF input whose payloads were all refused has findings to report. */
+  readonly mayBeEmpty: boolean;
+  readonly close: () => Promise<void>;
+}
+
+/** Options that only a Web API run reads. */
+const WEB_API_ONLY = ['strategies', 'expand', 'limit', 'filter', 'delay-ms'] as const;
+
+const prepareWebApi = async (values: Values, io: CliIo, validate: boolean): Promise<Prepared> => {
   const root = serviceRoot(required(values, 'url'));
   const http = httpOf(values, io);
   const engine = await loadEngine(values, http);
-  const validate = values.validate === true;
   const stringLookups = validate && engine.models.has('Lookup') ? await lookupValues(http, root) : undefined;
-  if (validate && !values.json) {
-    io.stdout(
-      stringLookups === undefined
-        ? 'The metadata declares no Lookup Resource: string lookup values are not checked.'
-        : `Lookup Resource: ${plural(
-            [...stringLookups.values()].reduce((sum, set) => sum + set.size, 0),
-            'value'
-          )} in ${plural(stringLookups.size, 'lookup')}.`
-    );
-  }
   const filter = values.filter;
   const plans = ddPlans(engine, {
     ...(strategiesOf(values) === undefined ? {} : { strategies: strategiesOf(values) }),
@@ -248,76 +274,192 @@ const replicateCommand = async (values: Values, io: CliIo): Promise<number> => {
     ...(count(values, 'limit') === undefined ? {} : { limit: count(values, 'limit') }),
     ...(filter === undefined ? {} : { filter })
   });
-  if (plans.length === 0) throw usageError('Nothing to walk: no model matches --models, or no strategy fits.');
-  const store = await openStore(values);
-  try {
-    const progress = progressHook(
-      snapshot =>
-        io.stdout(
-          `${snapshot.currentStrategy ?? ''} ${plural(snapshot.totalRecords, 'record')}` +
-            `${snapshot.throughput === null ? '' : `, ${snapshot.throughput}/s`}` +
-            `${snapshot.meanResponseMs === null ? '' : `, ${snapshot.meanResponseMs} ms mean`}`
-        ),
-      { ...(io.now ? { now: io.now } : {}) }
-    );
-    const run = replicate({
-      engine,
-      http,
-      serviceRoot: root,
-      plans,
-      store,
-      ...(validate
-        ? {
-            validator: createValidator(engine, {
-              acquisition: 'transport',
-              ...(stringLookups ? { stringLookupValues: stringLookups } : {})
-            })
-          }
-        : {}),
-      strict: values.strict === true
-    });
-    const drain = async (): Promise<RunResult> => {
-      const step = await run.next();
-      if (step.done === true) return step.value;
-      if (values.json) io.stdout(jsonLine(step.value));
-      else {
-        progress(step.value);
-        if (step.value.type === 'walk-end') {
-          const { summary } = step.value;
-          io.stdout(`${summary.walk}: ${summary.end}, ${plural(summary.records, 'record')}${summary.error ? ` (${summary.error})` : ''}`);
+  return {
+    engine,
+    plans,
+    source: { http, serviceRoot: root },
+    ...(validate
+      ? {
+          validator: createValidator(engine, { acquisition: 'transport', ...(stringLookups ? { stringLookupValues: stringLookups } : {}) })
         }
-      }
-      return drain();
-    };
-    const result = await drain();
-    const written = values.out === undefined ? [] : await writeEngineFiles(values.out, result);
-    const models = [...new Set(plans.map(plan => plan.model.name))];
-    const summary = {
-      ...runSummary(
-        result,
-        models.reduce((sum, name) => sum + store.countKeys(name), 0)
-      ),
-      files: written.map(file => file.name)
-    };
-    if (values.json) io.stdout(jsonLine(summary));
-    else {
-      io.stdout(
-        `${summary.status}: ${plural(summary.walks, 'walk')} (${summary.walksSkipped} skipped, ${summary.walksFailed} failed), ` +
-          `${plural(summary.recordsRead, 'record')} read, ${plural(summary.recordsHeld, 'record')} held, ` +
-          `${summary.recordsWithErrors} with errors, ${summary.recordsWithWarnings} with warnings.`
-      );
-      if (written.length > 0) io.stdout(`Wrote ${written.map(file => file.name).join(', ')} to ${values.out}.`);
-      if (summary.resumed) {
-        io.stdout(
-          'Resumed: the counts, timing and findings above, and any files written, describe only what this run read, not the records read before it stopped.'
-        );
-      }
+      : {}),
+    findings: createFindings(),
+    notes: validate
+      ? [
+          stringLookups === undefined
+            ? 'The metadata declares no Lookup Resource: string lookup values are not checked.'
+            : `Lookup Resource: ${plural(
+                [...stringLookups.values()].reduce((sum, set) => sum + set.size, 0),
+                'value'
+              )} in ${plural(stringLookups.size, 'lookup')}.`
+        ]
+      : [],
+    summary: {},
+    mayBeEmpty: false,
+    close: async () => undefined
+  };
+};
+
+/** The model an RCF run validates against: `--metadata`, or the Data Dictionary reference for the run's version. */
+const rcfEngine = async (values: Values, version: string | undefined): Promise<EngineModel> => {
+  if (values.metadata !== undefined) return buildModel(await readFile(values.metadata, 'utf8'));
+  if (version === undefined) throw usageError('No payload names a Data Dictionary version: give --dd-version or --metadata.');
+  if (referencePath(version) === undefined) throw usageError(`There is no Data Dictionary ${version} reference: give --metadata.`);
+  return referenceModel(version);
+};
+
+const prepareRcf = async (path: string, values: Values, validate: boolean): Promise<Prepared> => {
+  const given = WEB_API_ONLY.filter(name => values[name] !== undefined);
+  if (given.length > 0) throw usageError(`${given.map(name => `--${name}`).join(', ')} read a Web API, not --rcf.`);
+  const input = await openRcfInput(path);
+  try {
+    const headers = await scanRcfInput(input);
+    if (headers.length === 0) {
+      throw new Error(`${path} holds no RCF payload: no file carries an "@reso.context" or "@odata.context" and records.`);
     }
-    return result.status === 'complete' ? EXIT.done : result.status === 'stopped-strict' ? EXIT.stoppedStrict : EXIT.failed;
-  } finally {
-    await store.close();
+    const version = values['dd-version'] ?? rcfVersion(headers);
+    const engine = await rcfEngine(values, version);
+    const planning = planRcf(engine, headers, {
+      ...(version === undefined ? {} : { version }),
+      pageSize: count(values, 'page-size') ?? DEFAULT_PAGE_SIZE
+    });
+    const models = list(values.models);
+    const plans = models === undefined ? planning.plans : planning.plans.filter(plan => models.includes(plan.model.name));
+    // A payload that was not read is always reported. What is wrong with a payload that was read is a validation finding.
+    const refused = new Set(planning.refused);
+    const findings = createFindings();
+    for (const finding of planning.findings) {
+      if (validate || refused.has(finding.source)) findings.addPayload(finding.model, finding.source, finding.violations);
+    }
+    return {
+      engine,
+      plans,
+      source: { source: rcfSource(input) },
+      ...(validate ? { validator: createValidator(engine, { acquisition: 'rcf' }) } : {}),
+      findings,
+      notes: [
+        `RCF input: ${plural(headers.length, 'payload')} in ${plural(input.entries.length, 'file')}, ` +
+          `Data Dictionary ${version ?? 'version not given'}, ${plural(planning.refused.length, 'payload')} not read.`
+      ],
+      summary: { payloads: headers.length, payloadsRefused: planning.refused.length },
+      mayBeEmpty: true,
+      close: input.close
+    };
+  } catch (error) {
+    await input.close();
+    throw error;
   }
 };
+
+/** Prepares the run a command line asks for: a Web API with `--url`, RCF files with `--rcf`. */
+const prepare = (values: Values, io: CliIo, validate: boolean): Promise<Prepared> => {
+  if (values.url !== undefined && values.rcf !== undefined) throw usageError('Give --url or --rcf, not both.');
+  if (values.rcf !== undefined) return prepareRcf(values.rcf, values, validate);
+  if (values.url === undefined) throw usageError('--url or --rcf is required.');
+  return prepareWebApi(values, io, validate);
+};
+
+/** Runs a replication and reports it. `validating` makes any error a failing exit, as `validate` does. */
+const runCommand = async (values: Values, io: CliIo, validating: boolean): Promise<number> => {
+  const validate = validating || values.validate === true;
+  const prepared = await prepare(values, io, validate);
+  try {
+    if (!values.json) for (const note of prepared.notes) io.stdout(note);
+    if (prepared.plans.length === 0 && !prepared.mayBeEmpty) {
+      throw usageError('Nothing to walk: no model matches --models, or no strategy fits.');
+    }
+    if (values.strict === true && prepared.findings.payloadTotals().errors > 0) {
+      const summary = {
+        type: 'result',
+        status: 'stopped-strict',
+        ...prepared.summary,
+        payloadsWithErrors: prepared.findings.payloadTotals().errors
+      };
+      if (values.json) io.stdout(jsonLine(summary));
+      else io.stdout(`stopped-strict: ${plural(summary.payloadsWithErrors, 'payload')} with errors; no record was read.`);
+      return EXIT.stoppedStrict;
+    }
+    const store = await openStore(values);
+    try {
+      return await execute(values, io, prepared, store, validating);
+    } finally {
+      await store.close();
+    }
+  } finally {
+    await prepared.close();
+  }
+};
+
+const execute = async (values: Values, io: CliIo, prepared: Prepared, store: StateStore, validating: boolean): Promise<number> => {
+  const { engine, plans } = prepared;
+  const progress = progressHook(
+    snapshot =>
+      io.stdout(
+        `${snapshot.currentStrategy ?? ''} ${plural(snapshot.totalRecords, 'record')}` +
+          `${snapshot.throughput === null ? '' : `, ${snapshot.throughput}/s`}` +
+          `${snapshot.meanResponseMs === null ? '' : `, ${snapshot.meanResponseMs} ms mean`}`
+      ),
+    { ...(io.now ? { now: io.now } : {}) }
+  );
+  const run = replicate({
+    ...prepared.source,
+    engine,
+    plans,
+    store,
+    findings: prepared.findings,
+    ...(prepared.validator ? { validator: prepared.validator } : {}),
+    strict: values.strict === true
+  });
+  const drain = async (): Promise<RunResult> => {
+    const step = await run.next();
+    if (step.done === true) return step.value;
+    if (values.json) io.stdout(jsonLine(step.value));
+    else {
+      progress(step.value);
+      if (step.value.type === 'walk-end') {
+        const { summary } = step.value;
+        io.stdout(`${summary.walk}: ${summary.end}, ${plural(summary.records, 'record')}${summary.error ? ` (${summary.error})` : ''}`);
+      }
+    }
+    return drain();
+  };
+  const result = await drain();
+  const written = values.out === undefined ? [] : await writeEngineFiles(values.out, result);
+  const models = [...new Set(plans.map(plan => plan.model.name))];
+  const summary = {
+    ...runSummary(
+      result,
+      models.reduce((sum, name) => sum + store.countKeys(name), 0)
+    ),
+    ...prepared.summary,
+    files: written.map(file => file.name)
+  };
+  if (values.json) io.stdout(jsonLine(summary));
+  else {
+    io.stdout(
+      `${summary.status}: ${plural(summary.walks, 'walk')} (${summary.walksSkipped} skipped, ${summary.walksFailed} failed), ` +
+        `${plural(summary.recordsRead, 'record')} read, ${plural(summary.recordsHeld, 'record')} held, ` +
+        `${summary.recordsWithErrors} with errors, ${summary.recordsWithWarnings} with warnings` +
+        `${summary.payloadsWithErrors + summary.payloadsWithWarnings > 0 ? `; ${summary.payloadsWithErrors} payloads with errors, ${summary.payloadsWithWarnings} with warnings` : ''}.`
+    );
+    if (written.length > 0) io.stdout(`Wrote ${written.map(file => file.name).join(', ')} to ${values.out}.`);
+    if (summary.resumed) {
+      io.stdout(
+        'Resumed: the counts, timing and findings above, and any files written, describe only what this run read, not the records read before it stopped.'
+      );
+    }
+  }
+  // Validation that read no record validated nothing, so it does not pass.
+  const nothingRead = summary.recordsRead === 0;
+  if (validating && nothingRead && !values.json) io.stdout('No record was read, so nothing was validated.');
+  if (result.status === 'stopped-strict') return EXIT.stoppedStrict;
+  if (result.status !== 'complete') return EXIT.failed;
+  return validating && (nothingRead || summary.recordsWithErrors + summary.payloadsWithErrors > 0) ? EXIT.findings : EXIT.done;
+};
+
+const replicateCommand = (values: Values, io: CliIo): Promise<number> => runCommand(values, io, false);
+
+const validateCommand = (values: Values, io: CliIo): Promise<number> => runCommand(values, io, true);
 
 const auditCommand = async (values: Values, io: CliIo): Promise<number> => {
   const root = serviceRoot(required(values, 'url'));
@@ -392,6 +534,7 @@ const eventsCommand = async (values: Values, io: CliIo): Promise<number> => {
 
 const COMMANDS: Readonly<Record<string, (values: Values, io: CliIo) => Promise<number>>> = {
   replicate: replicateCommand,
+  validate: validateCommand,
   audit: auditCommand,
   events: eventsCommand
 };

@@ -27,6 +27,13 @@ export type WalkStrategy =
       readonly field: string;
       readonly top: number;
       readonly filter?: string;
+    }
+  | {
+      /** One RESO Common Format payload file, read in pages of `pageSize` records. */
+      readonly kind: 'rcf';
+      /** The payload's name within the input. */
+      readonly source: string;
+      readonly pageSize: number;
     };
 
 export interface WalkPlan {
@@ -41,8 +48,10 @@ export interface WalkPlan {
 }
 
 export interface Page {
+  /** Where the page was read: a request URL, or a payload file and the record it starts at. */
   readonly url: string;
   readonly records: ReadonlyArray<JsonRecord>;
+  /** The HTTP status; 0 for a page not read over HTTP, whose `ms` and `bytes` are 0 as well. */
   readonly status: number;
   readonly ms: number;
   readonly bytes: number;
@@ -170,8 +179,11 @@ async function* keysetWalk(http: HttpClient, serviceRoot: string, plan: WalkPlan
 }
 
 /** The pages of a walk, from the start or from a position a previous run recorded. */
-export const walk = (http: HttpClient, serviceRoot: string, plan: WalkPlan, from?: JsonValue): AsyncGenerator<Page> =>
-  plan.strategy.kind === 'nextLink' ? nextLinkWalk(http, serviceRoot, plan, from) : keysetWalk(http, serviceRoot, plan, from);
+export const walk = (http: HttpClient, serviceRoot: string, plan: WalkPlan, from?: JsonValue): AsyncGenerator<Page> => {
+  if (plan.strategy.kind === 'nextLink') return nextLinkWalk(http, serviceRoot, plan, from);
+  if (plan.strategy.kind === 'keyset') return keysetWalk(http, serviceRoot, plan, from);
+  throw new Error(`${plan.name} reads RESO Common Format files, not a Web API.`);
+};
 
 /** The total the server reports for a resource, or undefined when it does not answer `$count`. */
 export const serverCount = async (http: HttpClient, serviceRoot: string, model: ModelDef, filter?: string): Promise<number | undefined> => {
