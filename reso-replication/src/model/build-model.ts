@@ -182,6 +182,9 @@ export const buildModelFromSchema = (schema: CsdlSchema): EngineModel => {
   return {
     models: new Map(models.map(model => [model.name, model])),
     modelOrder: orderModels(schema, models),
+    entitySets: (schema.entityContainer?.entitySets ?? [])
+      .map(entitySet => entitySet.name)
+      .filter(name => models.some(model => model.name === name)),
     enumerations: types.enumerations,
     modelByType: types.modelByType,
     undeclaredTypes

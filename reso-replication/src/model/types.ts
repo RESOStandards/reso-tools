@@ -120,6 +120,8 @@ export interface EngineModel {
   readonly models: ReadonlyMap<string, ModelDef>;
   /** Model names in declaration order: entity sets first, in container order, then other types. */
   readonly modelOrder: ReadonlyArray<string>;
+  /** The models the entity container exposes as entity sets, in container order: the ones a walk can start from. */
+  readonly entitySets: ReadonlyArray<string>;
   /** Declared EnumTypes by fully qualified name. */
   readonly enumerations: ReadonlyMap<string, EnumerationDef>;
   /** Model name by fully qualified type name. */
