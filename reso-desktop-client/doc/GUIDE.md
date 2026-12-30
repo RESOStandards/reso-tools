@@ -238,7 +238,7 @@ resource, how many records to create and which related records to create with th
 and lists the sources for every answer. It shows once your account has access: the Assistant is in beta for RESO
 members, and access is requested at dev+assistant@reso.org.
 
-The [RESO Assistant guide](../reso-assistant/) covers asking, reading an answer, follow-ups, reactions and questions to
+The [RESO Assistant guide](../../reso-assistant/doc/GUIDE.md) covers asking, reading an answer, follow-ups, reactions and questions to
 try, in this app, on the web and from the command line.
 
 ## Diagnostic Logging
