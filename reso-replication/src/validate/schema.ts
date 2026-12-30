@@ -11,9 +11,10 @@
  *   length and precision beyond the declared ones are SHOULD.
  *
  * Kept from the earlier validator: annotations (any property with `@` in its name) are never findings; a field the
- * metadata does not declare is a MUST; an `Edm.String` lookup's values are not checked against the Lookup Resource
- * unless asked (`stringLookups: 'error'`); a field listed under `ignoreEnumerations` in the settings has its
- * enumeration members accepted without a finding.
+ * metadata does not declare is a MUST; an `Edm.String` lookup's values MUST be values the Lookup Resource lists for
+ * its LookupName, when the Lookup Resource's values are given (`stringLookupValues`), and a LookupName it lists no
+ * values for accepts none; a field listed under `ignoreEnumerations` in the settings has its enumeration members
+ * accepted without a finding.
  *
  * Changed from the earlier validator, each a decision to record:
  * - Integer types use their signed OData ranges (Int16 is -32768 to 32767), not 0 to 2^n - 1 with no minimum.
@@ -38,10 +39,12 @@ export interface SchemaOptions {
   readonly acquisition: Acquisition;
   /** Fields whose enumeration members are accepted without a finding (the settings carve-out). */
   readonly ignoreEnumerations?: (model: string, field: string) => boolean;
-  /** Values of `Edm.String` lookups by LookupName, from the Lookup Resource. Needed when `stringLookups` is `error`. */
+  /**
+   * The Lookup Resource's values by LookupName. Given, every `Edm.String` lookup's values are checked against them, as
+   * the earlier validator checked them against the run's merged metadata report; a LookupName missing from the map has
+   * no values. Not given, the values cannot be checked and are not.
+   */
   readonly stringLookupValues?: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Whether an `Edm.String` lookup's values must be ones the Lookup Resource lists. Default `off`, as before. */
-  readonly stringLookups?: 'off' | 'error';
 }
 
 export interface Violation {
@@ -59,6 +62,8 @@ export interface ModelSchemas {
 }
 
 const INTEGER_JSON = 'integer';
+
+const NO_VALUES: ReadonlySet<string> = new Set();
 
 type JsonSchema = Record<string, unknown>;
 
@@ -95,12 +100,9 @@ const elementRules = (
     };
   }
   if (field.enumeration?.kind === 'lookupName') {
-    const values = options.stringLookupValues?.get(field.enumeration.lookupName);
-    const checked =
-      options.stringLookups === 'error' &&
-      !advisory &&
-      values !== undefined &&
-      options.ignoreEnumerations?.(model.name, field.name) !== true;
+    const values =
+      options.stringLookupValues === undefined ? undefined : (options.stringLookupValues.get(field.enumeration.lookupName) ?? NO_VALUES);
+    const checked = !advisory && values !== undefined && options.ignoreEnumerations?.(model.name, field.name) !== true;
     return {
       must: {
         type: 'string',

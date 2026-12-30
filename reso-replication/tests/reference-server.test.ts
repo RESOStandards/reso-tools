@@ -61,6 +61,23 @@ const serve = async (): Promise<Running> => {
   };
 };
 
+/** The Lookup Resource's values by LookupName, read page by page as the server serves them. */
+const lookupValues = async (base: string): Promise<ReadonlyMap<string, ReadonlySet<string>>> => {
+  const read = async (
+    url: string | undefined,
+    rows: ReadonlyArray<Record<string, unknown>>
+  ): Promise<ReadonlyArray<Record<string, unknown>>> => {
+    if (url === undefined) return rows;
+    const body = (await (await fetch(url)).json()) as { value: ReadonlyArray<Record<string, unknown>>; '@odata.nextLink'?: string };
+    return read(body['@odata.nextLink'], [...rows, ...body.value]);
+  };
+  const rows = await read(`${base}/Lookup?$select=LookupName,LookupValue`, []);
+  return rows.reduce((values, row) => {
+    const name = String(row.LookupName);
+    return values.set(name, new Set([...(values.get(name) ?? []), String(row.LookupValue)]));
+  }, new Map<string, Set<string>>());
+};
+
 const state: { server?: Running; engine?: EngineModel; result?: RunResult; events: RunEvent[] } = { events: [] };
 
 beforeAll(async () => {
@@ -75,7 +92,7 @@ beforeAll(async () => {
       serviceRoot: state.server.base,
       plans: ddPlans(engine, { pageSize: 40 }),
       store: createMemoryStore(),
-      validator: createValidator(engine, { acquisition: 'transport' })
+      validator: createValidator(engine, { acquisition: 'transport', stringLookupValues: await lookupValues(state.server.base) })
     },
     event => state.events.push(event)
   );
