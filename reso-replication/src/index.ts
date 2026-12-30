@@ -20,3 +20,5 @@ export * from './validate/schema.js';
 export * from './validate/findings.js';
 export * from './output/files.js';
 export * from './audit/merge-audit.js';
+export * from './hooks/progress.js';
+export { EXIT, USAGE, runCli, type CliIo } from './cli/command.js';

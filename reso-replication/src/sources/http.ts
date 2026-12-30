@@ -45,6 +45,19 @@ export interface HttpClient {
   readonly getJson: (url: string, headers?: Readonly<Record<string, string>>) => Promise<JsonResponse>;
 }
 
+export interface TextResponse {
+  readonly url: string;
+  readonly status: number;
+  readonly text: string;
+  readonly bytes: number;
+  readonly ms: number;
+}
+
+/** The client `createHttpClient` makes: JSON for the walks, and text for a document such as `$metadata`. */
+export interface HttpTextClient extends HttpClient {
+  readonly getText: (url: string, headers?: Readonly<Record<string, string>>) => Promise<TextResponse>;
+}
+
 /** A response that was not a success, with what the server said. */
 export const HTTP_ERROR = 'HttpError';
 
@@ -61,7 +74,7 @@ const retryAfterMs = (header: string | null, now: number): number | undefined =>
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 };
 
-export const createHttpClient = (options: HttpOptions = {}, record?: (request: RequestRecord) => void): HttpClient => {
+export const createHttpClient = (options: HttpOptions = {}, record?: (request: RequestRecord) => void): HttpTextClient => {
   const fetchImpl = options.fetch ?? fetch;
   const sleep = options.sleep ?? ((ms: number) => wait(ms));
   const now = options.now ?? Date.now;
@@ -75,7 +88,7 @@ export const createHttpClient = (options: HttpOptions = {}, record?: (request: R
     headers: Readonly<Record<string, string>>,
     number: number,
     rateLimited = 0
-  ): Promise<JsonResponse> => {
+  ): Promise<TextResponse> => {
     const since = now() - pacing.last;
     if (options.delayMs && since < options.delayMs) await sleep(options.delayMs - since);
     const token = await options.token?.();
@@ -100,12 +113,17 @@ export const createHttpClient = (options: HttpOptions = {}, record?: (request: R
     }
     if (RETRYABLE.has(response.status) && number <= maxRetries) return attempt(url, headers, number + 1);
     if (!response.ok) throw httpError(url, response.status, text.slice(0, 500));
-    try {
-      return { url, status: response.status, body: JSON.parse(text), bytes, ms };
-    } catch {
-      throw httpError(url, response.status, `the body is not JSON: ${text.slice(0, 200)}`);
-    }
+    return { url, status: response.status, text, bytes, ms };
   };
 
-  return { getJson: (url, headers = {}) => attempt(url, headers, 1) };
+  const getText = (url: string, headers: Readonly<Record<string, string>> = {}): Promise<TextResponse> => attempt(url, headers, 1);
+  const getJson = async (url: string, headers: Readonly<Record<string, string>> = {}): Promise<JsonResponse> => {
+    const response = await getText(url, headers);
+    try {
+      return { url: response.url, status: response.status, body: JSON.parse(response.text), bytes: response.bytes, ms: response.ms };
+    } catch {
+      throw httpError(url, response.status, `the body is not JSON: ${response.text.slice(0, 200)}`);
+    }
+  };
+  return { getJson, getText };
 };
