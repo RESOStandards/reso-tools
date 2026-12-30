@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createApp, loadConfig } from '@reso-standards/reso-reference-server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { auditToEnd } from '../src/audit/merge-audit.js';
 import { STRATEGIES, ddPlans } from '../src/engine/plans.js';
 import { type RunEvent, type RunResult, WALK_DONE, replicate, runToEnd } from '../src/engine/run.js';
 import { buildModel } from '../src/model/build-model.js';
@@ -192,5 +193,79 @@ describe('resuming a run', () => {
     const expected = [...resumed.serverCounts.values()].reduce((sum, count) => sum + count, 0);
     expect(total).toBe(expected);
     expect(convergenceProblems(store, [...new Set(plans.map(plan => plan.model.name))])).toEqual([]);
+  });
+});
+
+describe('the merge audit against the reference server', () => {
+  const write = (base: string, method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<Response> =>
+    fetch(`${base}/${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${ADMIN_TOKEN}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) })
+    });
+  const servedKeys = async (base: string): Promise<ReadonlyArray<string>> => {
+    const read = async (url: string | undefined, keys: ReadonlyArray<string>): Promise<ReadonlyArray<string>> => {
+      if (url === undefined) return keys;
+      const body = (await (await fetch(url)).json()) as { value: ReadonlyArray<{ ListingKey: string }>; '@odata.nextLink'?: string };
+      return read(body['@odata.nextLink'], [...keys, ...body.value.map(row => row.ListingKey)]);
+    };
+    return [...(await read(`${base}/Property?$select=ListingKey`, []))].sort();
+  };
+
+  it('finds records added and removed after a completed run, and after a catch-up walk finds removals by counts', async () => {
+    const engine = state.engine;
+    const server = state.server;
+    if (!engine || !server) throw new Error('no server');
+    const store = createMemoryStore();
+    const plans = ddPlans(engine, { pageSize: 40, strategies: [STRATEGIES.nextLink], models: ['Property'], expand: 'none' });
+    const options = { engine, http: createHttpClient(), serviceRoot: server.base, plans, store };
+    expect((await runToEnd(options)).status).toBe('complete');
+    const held = (): ReadonlyArray<string> =>
+      store
+        .recordsIn('Property')
+        .map(record => record.recordKey)
+        .sort();
+    expect(held()).toEqual(await servedKeys(server.base));
+
+    // Two records added and three removed through the server's own write path.
+    const before = held();
+    // A small record, with the fields the server requires taken from a seed record. A whole copy of a seed record is
+    // refused: some seed values break the server's own write rules.
+    const seed = store.recordsIn('Property')[0]?.data ?? {};
+    const required = Object.fromEntries(['City', 'StateOrProvince', 'PostalCode', 'Country'].map(name => [name, seed[name]]));
+    const copy = (key: string): Record<string, unknown> => ({ ...required, ListingKey: key, ListPrice: 500000 });
+    for (const key of ['ffffffff-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b']) {
+      const response = await write(server.base, 'POST', 'Property', copy(key));
+      expect(response.status, await response.clone().text()).toBeLessThan(300);
+    }
+    for (const key of [before[3], before[17], before[33]]) {
+      const response = await write(server.base, 'DELETE', `Property('${key}')`);
+      expect(response.status, await response.clone().text()).toBeLessThan(300);
+    }
+
+    const audited = await auditToEnd({ engine, http: createHttpClient(), serviceRoot: server.base, store, model: 'Property' });
+    expect(audited).toMatchObject({ status: 'complete', method: 'keys', added: 2, removed: 3 });
+    expect(held()).toEqual(await servedKeys(server.base));
+    expect(convergenceProblems(store, ['Property'])).toEqual([]);
+
+    // Then two more removed and one more added; a catch-up walk holds the addition, and counts find the removals.
+    const next = held();
+    expect((await write(server.base, 'POST', 'Property', copy('77777777-0000-4000-8000-00000000000c'))).status).toBeLessThan(300);
+    for (const key of [next[8], next[40]]) expect((await write(server.base, 'DELETE', `Property('${key}')`)).status).toBeLessThan(300);
+    await store.commit(plans.map(plan => ({ op: 'clearCheckpoint', walk: plan.name }) as const));
+    expect((await runToEnd(options)).status).toBe('complete');
+
+    const counted = await auditToEnd({
+      engine,
+      http: createHttpClient(),
+      serviceRoot: server.base,
+      store,
+      model: 'Property',
+      method: 'counts',
+      leafSize: 8
+    });
+    expect(counted).toMatchObject({ status: 'complete', method: 'counts', rangeMismatch: false, added: 0, removed: 2 });
+    expect(held()).toEqual(await servedKeys(server.base));
+    expect(convergenceProblems(store, ['Property'])).toEqual([]);
   });
 });

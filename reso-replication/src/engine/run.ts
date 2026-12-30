@@ -168,6 +168,32 @@ const keyFinding = (missing: ReadonlyArray<string>): Violation => ({
   message: missing.length === 0 ? 'MUST declare a key to be replicated' : `MUST carry its key (${missing.join(', ')})`
 });
 
+/**
+ * The `setView` a batch needs before it holds records of a model: none when the store already holds this view.
+ * Throws when the store holds the model from another view (another source, credential or field list), because hashes
+ * from two views cannot be compared.
+ */
+export const viewOpsFor = (
+  store: StateStore,
+  engine: EngineModel,
+  view: { readonly serviceRoot: string; readonly credentialLabel?: string },
+  name: string
+): ReadonlyArray<StoreOp> => {
+  const fingerprint = viewFingerprint({
+    source: view.serviceRoot,
+    credentialLabel: view.credentialLabel,
+    model: name,
+    fields: engine.models.get(name)?.fieldOrder ?? []
+  });
+  const held = store.view(name);
+  if (held !== undefined && held !== fingerprint) {
+    throw new Error(
+      `The store holds ${name} records from another view (another source, credential or field list); hashes from two views cannot be compared.`
+    );
+  }
+  return held === undefined ? [{ op: 'setView', model: name, fingerprint }] : [];
+};
+
 /** What one page of records adds up to, before it is held. */
 interface PageWork {
   readonly flat: ReadonlyArray<FlatRecord>;
@@ -205,20 +231,7 @@ export async function* replicate(options: RunOptions): AsyncGenerator<RunEvent, 
     const models = [...new Set(flat.map(record => record.model.name))].filter(name => !views.has(name));
     return models.flatMap((name): ReadonlyArray<StoreOp> => {
       views.add(name);
-      const model = engine.models.get(name);
-      const fingerprint = viewFingerprint({
-        source: serviceRoot,
-        credentialLabel: options.credentialLabel,
-        model: name,
-        fields: model?.fieldOrder ?? []
-      });
-      const held = store.view(name);
-      if (held !== undefined && held !== fingerprint) {
-        throw new Error(
-          `The store holds ${name} records from another view (another source, credential or field list); hashes from two views cannot be compared.`
-        );
-      }
-      return held === undefined ? [{ op: 'setView', model: name, fingerprint }] : [];
+      return viewOpsFor(store, engine, { serviceRoot, credentialLabel: options.credentialLabel }, name);
     });
   };
 

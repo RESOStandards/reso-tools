@@ -52,13 +52,14 @@ export interface Page {
 
 const isRecord = (value: unknown): value is JsonRecord => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-const recordsOf = (body: unknown): ReadonlyArray<JsonRecord> => {
+/** The records of a response body's `value` array. */
+export const recordsOf = (body: unknown): ReadonlyArray<JsonRecord> => {
   if (!isRecord(body) || !Array.isArray(body.value)) throw new Error('The response has no "value" array.');
   return body.value.filter(isRecord);
 };
 
-/** Joins query options into a query string, encoding each value. */
-const queryString = (options: ReadonlyArray<readonly [string, string | undefined]>): string =>
+/** Joins query options into a query string, encoding each value; an option without a value is left out. */
+export const queryString = (options: ReadonlyArray<readonly [string, string | undefined]>): string =>
   options
     .filter((option): option is readonly [string, string] => option[1] !== undefined && option[1] !== '')
     .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
@@ -86,7 +87,8 @@ export const onServiceOrigin = (nextLink: string, serviceRoot: string): string =
   return rebased;
 };
 
-const nextLinkOf = (body: unknown): string | undefined => {
+/** The response's `@odata.nextLink`, when it has one. */
+export const nextLinkOf = (body: unknown): string | undefined => {
   if (!isRecord(body)) return undefined;
   const link = body['@odata.nextLink'];
   return typeof link === 'string' && link.length > 0 ? link : undefined;

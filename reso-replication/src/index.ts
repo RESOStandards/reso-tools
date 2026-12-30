@@ -19,3 +19,4 @@ export * from './observe/availability.js';
 export * from './validate/schema.js';
 export * from './validate/findings.js';
 export * from './output/files.js';
+export * from './audit/merge-audit.js';
